@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: hallucinot-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hallucinot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hallucinot}
+      POSTGRES_DB: ${POSTGRES_DB:-hallucinot}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - hallucinot_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hallucinot} -d ${POSTGRES_DB:-hallucinot}"]
+      interval: 3s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+volumes:
+  hallucinot_pgdata:
+    name: hallucinot_pgdata
