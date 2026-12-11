@@ -2,7 +2,7 @@
 
 **AI Agent Code Auditor & Security Analyzer** is a Python static-analysis platform for reviewing source projects without running them. Import a ZIP or public GitHub repository, start a scan, review findings, and download a PDF report.
 
-> **Implementation status (2026-12-11):** Backend APIs and analyzer, the initial frontend, and PDF generation are present in the local worktree. Backend Ruff and tests pass; frontend lint, TypeScript, and production build pass. Database-backed integration and a browser end-to-end run are still unverified because the configured Compose/PostgreSQL endpoint is unavailable. No migration has been applied.
+> **Implementation status (2026-12-11):** Backend APIs and analyzer, frontend, and PDF generation are implemented. Ruff, 46 backend tests, frontend lint/typecheck/build, and live PostgreSQL import/scan/findings/dashboard/history/PDF checks pass. The additive Alembic migration was applied after a verified database backup. A browser-rendered end-to-end walkthrough remains unverified because the available browser automation host was unavailable.
 
 ## What it checks
 
@@ -25,7 +25,7 @@ Findings describe detected patterns, potential risks, missing checks, or manual-
 
 ## Local development
 
-Prerequisites: Python 3.11, [uv](https://docs.astral.sh/uv/), Node.js/npm, and Docker Desktop with Docker Compose. These are development instructions; database integration was not available during this implementation session.
+Prerequisites: Python 3.11, [uv](https://docs.astral.sh/uv/), Node.js/npm, and Docker Desktop with Docker Compose.
 
 ```powershell
 Copy-Item .env.example .env
@@ -33,7 +33,7 @@ docker compose up -d postgres
 Set-Location backend
 uv sync
 uv run alembic upgrade head
-uv run uvicorn app.main:app --reload
+uv run python -m app
 ```
 
 In another terminal:
@@ -65,7 +65,7 @@ npm run typecheck
 npm run build
 ```
 
-At the current checkpoint, backend tests pass (44 tests), Ruff passes, and frontend lint/typecheck/build pass. Offline Alembic SQL generation succeeds. Live database migration and the complete browser workflow remain to be verified.
+At the current checkpoint, backend tests pass (46 tests), Ruff and lockfile checks pass, and frontend lint/typecheck/build pass. Live database integration passed for project imports, scans, findings/filtering, dashboard statistics, scan history, and PDF generation. The browser-rendered end-to-end walkthrough remains to be verified.
 
 ## Documentation
 

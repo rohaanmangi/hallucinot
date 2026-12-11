@@ -5,7 +5,13 @@ from pydantic import SecretStr
 from app.analysis.engine import _static_testing_findings, analyze_project
 from app.analysis.inventory import SourceInventory
 from app.analysis.rules.python_ast import analyze_python_ast
-from app.analysis.tools import _manifest_requirements, _tool_environment, run_bounded
+from app.analysis.tools import (
+    ToolResult,
+    _decode_json,
+    _manifest_requirements,
+    _tool_environment,
+    run_bounded,
+)
 from app.core.config import Settings
 
 
@@ -110,6 +116,18 @@ def test_testing_discovery_looks_for_agent_safety_cases() -> None:
     }
 
 
+def test_tool_json_output_is_decoded_before_normalization() -> None:
+    result = ToolResult(status="completed", stdout='[{"code":"F401"}]')
+
+    assert _decode_json(result) == [{"code": "F401"}]
+
+
+def test_invalid_tool_json_is_reported_as_a_tool_failure() -> None:
+    result = ToolResult(status="completed", stdout="not-json")
+
+    assert _decode_json(result) is None
+
+
 def test_dependency_audit_uses_public_uv_lock_pins_only(tmp_path) -> None:
     lock = """
 [[package]]
@@ -146,6 +164,7 @@ def test_analyzer_environment_excludes_application_credentials(tmp_path, monkeyp
     assert "DATABASE_URL" not in env
     assert "GITHUB_TOKEN" not in env
     assert "HTTP_PROXY" not in env
+    assert env["USERPROFILE"] == str(tmp_path)
 
 
 def test_tool_output_is_bounded(tmp_path) -> None:

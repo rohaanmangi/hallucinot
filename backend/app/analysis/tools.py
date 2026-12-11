@@ -41,6 +41,7 @@ def _tool_environment(home: Path) -> dict[str, str]:
         "TEMP": str(home),
         "TMP": str(home),
         "HOME": str(home),
+        "USERPROFILE": str(home),
         "APPDATA": str(home),
         "LOCALAPPDATA": str(home),
         "PYTHONIOENCODING": "utf-8",
@@ -238,6 +239,10 @@ def _manifest_requirements(root: Path) -> tuple[list[str], list[str], str | None
 def _decode_json(result: ToolResult) -> object | None:
     if result.status not in {"completed", "failed"}:
         return None
+    try:
+        return json.loads(result.stdout)
+    except (json.JSONDecodeError, TypeError):
+        return None
 
 
 def _require_json(result: ToolResult, data: object | None) -> ToolResult:
@@ -245,10 +250,6 @@ def _require_json(result: ToolResult, data: object | None) -> ToolResult:
         result.status = "failed"
         result.reason = "The analyzer did not return valid JSON."
     return result
-    try:
-        return json.loads(result.stdout)
-    except (json.JSONDecodeError, TypeError):
-        return None
 
 
 def _tool_issue(

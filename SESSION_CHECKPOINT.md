@@ -3,36 +3,40 @@
 **Updated:** 2026-12-11 (Asia/Karachi)
 **Branch:** `main`
 **Last published baseline:** `c1823a9ceb8ce22621cb33007154393192c895a3` on `origin/main`
-**Implementation checkpoint:** `fdd2a0ca96946ef87214d44c9f074ea266f00091` on local `main`; not pushed.
+**Implementation checkpoint:** live database verification is complete locally; fixes and this checkpoint are being prepared for commit and push.
 
 ## Phase status
 
-- **Phase 1 — Backend foundation:** code and unit tests are implemented. Ruff, API/import tests, lockfile consistency and offline Alembic SQL generation pass. **Blocked from completion** because the configured Docker/PostgreSQL endpoint is unavailable; live migration/persistence/cascade/API integration has not been verified. Do not alter the existing DB or named `hallucinot_pgdata` volume to work around this.
-- **Phase 2 — Analysis engine:** local bounded inventory, AST/custom rules, Ruff/Bandit/Semgrep/pip-audit adapters, framework hints, test discovery (including safety-oriented test names), findings normalization, coverage and warnings are implemented. The test suite verifies a marker source file is not executed. Detection is heuristic and limited; see `docs/ANALYSIS_ENGINE.md`.
-- **Phase 3 — Frontend:** responsive dashboard, original wordmark, real aggregate stats, ZIP/GitHub import, project selection/details, scan start/polling/history, finding evidence/remediation, category/severity filters, and PDF download are implemented. Latest lint/typecheck/build passed. Browser walkthrough against a live DB is outstanding.
-- **Phase 4 — Reports/final integration:** ReportLab generator, PDF route, escaping/caps, and response unit tests are implemented. Full database/API and browser end-to-end validation remain outstanding.
+- **Phase 1 — Backend foundation:** implemented and exercised against the existing PostgreSQL database. Docker Compose's existing `hallucinot-postgres` container and `hallucinot_pgdata` volume were retained; the stopped/running state and health were checked, endpoint `127.0.0.1:5433` responded, and DB identity was `hallucinot` on PostgreSQL 16.16. Before migration, a custom-format dump was saved outside the repository at `%TEMP%\hallucinot-db-backups\hallucinot-pre-migration-2026-12-11.dump` (25,824 bytes; SHA-256 `7d066e169a7af01e3d6f46f0ca4dcb9c0c34e309ef325c6bbee80c0bf5f296e7`); `pg_restore --list` and a hash comparison against the container copy passed. Applied the existing additive migration to head `6c6c8f8f1b21`; no volume or database reset/recreation was performed.
+- **Phase 2 — Analysis engine:** bounded source inventory, AST/custom rules, Ruff/Bandit/Semgrep/pip-audit adapters, framework hints, test discovery, normalized findings, coverage and warnings are implemented. Fixed JSON decoding and Windows Semgrep home discovery; tests confirm marker source files are not executed. Detection remains heuristic and cannot prove runtime exploitability; see `docs/ANALYSIS_ENGINE.md`.
+- **Phase 3 — Frontend:** responsive dashboard, original wordmark, real aggregate stats, ZIP/GitHub import, projects, scan start/status/history, findings/evidence/remediation, category/severity filters, and PDF download are implemented. Lint/typecheck/build pass. Browser UI walkthrough remains unavailable because both the Windows computer-use native pipe and browser access host are unavailable in this session; HTTP API checks against the live backend succeeded.
+- **Phase 4 — Reports/final integration:** ReportLab PDF generation and download are implemented and verified against a persisted scan. Project/ZIP import, public GitHub import, scans, findings, filtering, dashboard counts, history and report generation were exercised through the live API. A browser-rendered end-to-end walkthrough remains outstanding.
 
 ## Most recent checks
 
 - `uv run ruff format --check app tests`: passed (42 files formatted).
 - `uv run ruff check app tests`: passed.
-- `uv run pytest -q`: **44 passed**.
+- `uv run pytest -q`: **46 passed**.
 - `uv lock --check`: passed.
-- `uv run alembic upgrade head --sql`: passed; generated SQL contains additive `projects`, `scans`, and `findings` tables. This was offline SQL generation only; no migration was applied.
-- Frontend `npm.cmd run lint`, `npm.cmd run typecheck`, and `npm.cmd run build`: passed after the latest finding filters/loading behavior.
-- Database integration and browser end-to-end: not run.
+- Frontend `npm.cmd run lint`, `npm.cmd run typecheck`, and `npm.cmd run build`: passed.
+- Live DB health and Alembic current revision verified at `6c6c8f8f1b21 (head)` after migration.
+- Live API workflows: ZIP import and scan; public GitHub import and scan; persisted projects/scans/findings; dashboard totals; scan history; category/severity finding filter; finding detail with redacted evidence and line number; PDF response (HTTP 200, `application/pdf`, `%PDF-` signature, 9,680 bytes).
+- Sample ZIP scan completed with Ruff, Bandit and Semgrep; coverage reported 7 security, 2 agent-safety, 2 prompt-injection and 1 evaluation/testing finding. Public repository scan also completed. Both had warnings where expected (unpinned/missing dependency manifest).
+- Browser end-to-end: not completed. Computer-use helper reported native pipe unavailable and browser access host unavailable; frontend production build and live API checks succeeded independently.
 
 ## Blocker and constraints
 
-- Docker daemon was unavailable and the configured `127.0.0.1:5433` endpoint was closed. A separate local PostgreSQL service may exist on another port; do not connect to or modify it because its purpose/data are not established.
-- Use a verified disposable/test PostgreSQL database for integration. If none is available, preserve local work, keep this blocker explicit, and continue only with independent verification.
-- No migration was applied, no DB/volume data was reset/deleted, and no implementation changes after the clean baseline were pushed.
+- Browser walkthrough is still a verification gap due to unavailable browser automation host, not an app build failure.
+- The integration workflow created three project/scan pairs in the existing `hallucinot` database for verification. They are retained; no test data was deleted.
+- GitHub scanning was tested against the public HalluciNot repository URL. External repositories with other layouts and private GitHub repositories are not covered; private repositories are outside MVP scope.
+- No DB/volume data was reset/deleted. The backup is outside the repository. New implementation fixes and checkpoint updates still need a verified commit and normal fast-forward push; do not force-push.
 
 ## Next actions
 
-1. Inspect `git diff` and `git status --short --branch`; confirm no `.env`, generated build output, local database files, or credentials are staged.
-2. Complete a browser review if possible. For live DB work, first identify a disposable DB and ensure user data/volume remains untouched.
-3. Once Phase 1 database-backed acceptance succeeds, make the phase commit, push to `origin/main`, and verify remote SHA; then proceed with later phases. Do not push an unverified phase.
+1. Review the pending source/documentation diff and verify only intended paths are staged; never read or stage `.env`.
+2. If browser automation is available in a later session, perform the dashboard → project import → scan → findings → report walkthrough.
+3. Commit the verified integration and analyzer fixes, push with a normal fast-forward to `origin/main`, and verify `git ls-remote` matches local `HEAD`.
+4. Remaining polish is limited to browser end-to-end verification and any issues it reveals. Do not redo completed features or rerun destructive database steps.
 
 ## Recovery preservation
 

@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-Python 3.11, uv, Node.js/npm, and Docker Desktop with PostgreSQL Compose service. The current environment did not have an available Docker daemon/Compose database, so migration and live API setup steps below are standard local instructions but were not verified end to end here.
+Python 3.11, uv, Node.js/npm, and Docker Desktop with the existing PostgreSQL Compose service. The project was verified against PostgreSQL 16.16 using the existing `hallucinot_pgdata` volume; preserve that data and apply reviewed additive migrations only.
 
 ## Start locally
 
@@ -14,7 +14,7 @@ docker compose up -d postgres
 Set-Location backend
 uv sync
 uv run alembic upgrade head
-uv run uvicorn app.main:app --reload
+uv run python -m app
 ```
 
 In a second terminal:
