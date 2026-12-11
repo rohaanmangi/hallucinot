@@ -1,53 +1,61 @@
 # HalluciNot
 
-HalluciNot is a static code auditor for Python AI-agent projects. Import a ZIP archive or a public GitHub repository, review security and quality findings, and download a PDF report. HalluciNot analyzes source as data: it does not run submitted projects, install their dependencies, or require an AI-provider key.
+HalluciNot is a Python AI-agent security auditor being extended with a LangGraph Supervisor and three specialized review agents. The existing application already imports Python projects, runs bounded static analysis, stores findings and scan history in PostgreSQL, and generates PDF reports. The multi-agent chat is planned; it is not implemented yet.
 
-## Features
+The analyzer remains the authority for deterministic findings. The agents will explain redacted findings and coverage, coordinate follow-up questions, and clearly describe missing or incomplete checks. They will not execute submitted code or create unsupported vulnerability claims.
 
-- Secure, bounded ZIP and public GitHub imports.
-- Static checks for code quality, security, prompt-injection risks, agent/tool safety, privacy, reliability, and evaluation/testing practices.
-- Optional recognition of LangGraph, CrewAI, AutoGen, and custom Python agents.
-- Evidence, severity, confidence, classification, and remediation for findings.
-- Persisted projects and scan history, real dashboard counts, and PDF reports.
-- An intentionally unsafe sample project for demonstrations in `examples/static_agent_sample/`. It is source material: do not run it.
+## Existing capabilities
 
-Static findings are leads for review. They cannot prove runtime security or exploitability.
+- Import a ZIP or public GitHub repository.
+- Run static Python checks with AST rules, Bandit, Semgrep, Ruff, pip-audit where supported, and test discovery.
+- Review findings, source evidence, severity, confidence, classification, remediation, and per-check coverage.
+- Review project and scan history and download PDF reports.
+- Recognize LangGraph, CrewAI, and AutoGen as target frameworks; framework detection is optional.
+
+## Planned multi-agent features
+
+- A conditional LangGraph Supervisor.
+- Security Analysis, AI Agent Risk, and Code Quality and Evaluation specialists with separate tool bindings.
+- A FastAPI chat endpoint and a minimal chat screen that shows real node/tool activity.
+- PostgreSQL-backed conversation checkpointing and follow-up continuity.
+- Configurable OpenAI-compatible model settings. A configured provider is required for chat; existing static scans remain useful without model credentials.
+
+See [Project Plan](docs/PROJECT_PLAN.md), [Implementation Phases](docs/IMPLEMENTATION_PHASES.md), and [Requirements Traceability](docs/REQUIREMENTS_TRACEABILITY.md) for the staged scope and current completion status.
 
 ## Technology
 
-- **Frontend:** Next.js, React, TypeScript, Tailwind CSS, lucide-react.
+- **Frontend:** Next.js, React, TypeScript, Tailwind CSS.
 - **Backend:** Python 3.11, FastAPI, Pydantic, SQLAlchemy, PostgreSQL, Alembic, uv.
-- **Analysis:** Python AST, Bandit, Semgrep, Ruff, pip-audit, deterministic rules, and static test discovery.
+- **Analysis:** Python AST, Bandit, Semgrep, Ruff, pip-audit, deterministic rules, static test discovery.
 - **Reports:** ReportLab.
+- **Planned agent runtime:** LangGraph and an OpenAI-compatible chat model adapter. These dependencies are not installed in the current backend yet; the exact versions will be selected and locked in Phase 1 after API and driver compatibility checks.
 
-## Project layout
+## Repository layout
 
 ```text
-backend/app/       API, database models, project import, scans, analysis, PDF reports
-backend/alembic/   additive database migration history
-backend/tests/     backend tests
-frontend/src/app/  HalluciNot web application
-frontend/public/   HalluciNot logo and favicon
-examples/          source-only demonstration project
-scripts/dev.mjs    starts the local backend and frontend
-docs/              architecture, analyzer, and development notes
+backend/app/       FastAPI, projects, scans, analyzer, database, reports
+backend/alembic/   Existing additive database migration history
+backend/tests/     Backend tests and inert analyzer fixtures
+frontend/src/app/  Next.js application
+examples/          Source-only demonstration projects
+docs/              Product plan, phase plan, architecture, traceability, analyzer notes
 ```
 
 ## Prerequisites
 
 - Python 3.11 and [uv](https://docs.astral.sh/uv/).
 - Node.js 20.9 or newer and npm.
-- Docker Desktop with Docker Compose.
+- Docker Desktop with Docker Compose for the existing PostgreSQL service.
 
-## Setup
+## Existing application setup
 
-In PowerShell, create the local environment file only if it does not already exist. Review its placeholder database password before first use; never overwrite an existing `.env`.
+In PowerShell, create the local environment file only if it does not already exist. Never overwrite an existing `.env`:
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Start PostgreSQL using the existing Compose service and persistent `hallucinot_pgdata` volume:
+Start PostgreSQL using the existing Compose service and persistent volume:
 
 ```powershell
 docker compose up -d postgres
@@ -61,20 +69,20 @@ Set-Location ..
 npm run dev
 ```
 
-Open <http://localhost:3000>. The API is available at <http://127.0.0.1:8000>. The frontend and API run as local development processes. Keep this unauthenticated MVP on localhost; do not expose it to untrusted networks. Never use `docker compose down -v`.
+Open <http://localhost:3000>. The API is available at <http://127.0.0.1:8000>. Keep the unauthenticated development application on localhost. Never use `docker compose down -v` or reset the database.
 
-Configuration is read from the root `.env`. `DATABASE_URL` is required. The sample config also sets PostgreSQL credentials/port and local project storage, upload, GitHub request, and analyzer limits. Do not commit `.env` or real credentials. Keep staged source under the configured local storage path, which is ignored by Git.
+The current `.env.example` documents PostgreSQL, CORS, import, analyzer, and local development settings. Planned model settings will be added there with placeholders before the chat feature is implemented. Provider API keys must be supplied locally and must never be committed.
 
-## Use HalluciNot
+## Current usage
 
-1. Import a Python project from ZIP or enter its public GitHub URL.
+1. Import a Python project from ZIP or enter a public GitHub URL.
 2. Start a scan from the imported project.
-3. Review scan status, findings, source evidence, and remediation.
-4. Download the scan's PDF report.
+3. Review scan status, findings, coverage, evidence, and remediation.
+4. Download the PDF report.
 
-The analysis runs automatically. Do not configure individual analyzers or provide credentials for submitted agents.
+The analysis runs automatically. HalluciNot analyzes submitted code as data and does not import, execute, build, install dependencies from, or run tests from submitted projects.
 
-## Tests and checks
+## Development checks
 
 Backend, from `backend/`:
 
@@ -95,4 +103,8 @@ npm run typecheck
 npm run build
 ```
 
-See [Development](docs/DEVELOPMENT.md) for migration and troubleshooting guidance, [Architecture](docs/ARCHITECTURE.md) for the request flow, and [Analysis Engine](docs/ANALYSIS_ENGINE.md) for finding categories and limitations.
+See [Development](docs/DEVELOPMENT.md) for troubleshooting and migration guidance, [Architecture](docs/ARCHITECTURE.md) for current and planned request flows, and [Analysis Engine](docs/ANALYSIS_ENGINE.md) for checks and limitations.
+
+## Limitations
+
+Static analysis reports code patterns and potential risks. It cannot prove exploitability or prove that an agent is secure. The planned language model will summarize available findings only; its explanation may be incomplete and must not be treated as an independent security verdict. The MVP has no authentication and should remain local during demonstrations.
