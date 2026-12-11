@@ -49,7 +49,6 @@ logs/
 
 # Generated files
 *.pdf
-!docs/submission-template.pdf
 .impeccable/shots/
 var/
 *.db

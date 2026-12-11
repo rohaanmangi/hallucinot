@@ -1,32 +1,41 @@
 # Analysis Engine
 
-**Implementation status:** local pipeline is implemented and tested with benign temporary fixtures. Findings persistence against PostgreSQL is awaiting database integration verification.
+HalluciNot performs bounded static analysis of Python project source. It does not import or run the target project, install target dependencies, or execute its tests.
 
-## Pipeline
+## Categories
 
-1. Inventory bounded UTF-8 Python files and supported manifests; ignore VCS, virtualenv, cache, build, binary, symlink, and oversized content.
-2. Detect optional LangGraph, CrewAI, AutoGen, or custom-agent indicators from source and dependency manifests. Recognition is informational and is never required.
-3. Parse source using Python AST and run installed Ruff, Bandit, and Semgrep with HalluciNot-owned Semgrep rules. Never load target-supplied analyzer plugins/configuration.
-4. For exact, pinned public-PyPI dependencies, use pip-audit against its OSV advisory service. Do not install packages, resolve project dependencies, or use private/direct URL sources. If network/advisory data is unavailable, disclose the skipped/failed check.
-5. Discover pytest-style tests, functions, assertions and agent-specific source indicators statically. Never invoke project tests.
-6. Normalize, fingerprint and deduplicate findings; save tool versions, inventory/coverage, warnings and limitations.
+The API and database use five stable category IDs:
 
-## Categories and deterministic checks
+- `code_quality` — Ruff diagnostics and Python source issues.
+- `security` — unsafe APIs, injection patterns, secrets, dependencies, and privacy exposure.
+- `prompt_injection` — untrusted input or retrieved/tool content placed in prompts or instructions without clear safeguards.
+- `agent_safety` — framework hints, tool permissions, argument validation, authorization, loops, and shared memory.
+- `evaluation_testing` — test/evaluation discovery, output checks, timeouts, retries, and reliability practices.
 
-- **Code quality:** Ruff diagnostics.
-- **Security and privacy:** Bandit/Semgrep plus custom rules for dynamic evaluation, shell usage, unsafe deserialization, credential-like literals (literal omitted from evidence), dynamic SQL, input-derived filesystem/network destinations, and credential-like values passed to log/print calls.
-- **Prompt injection and LLM security:** prompt-like variables interpolated with names suggesting user, retrieved, tool, or contextual data. This is a low-confidence heuristic; the analyzer cannot determine trust boundaries from names alone.
-- **Agent architecture and tool safety:** optional framework hints, tool argument annotations, dangerous-tool options, dynamic execution or shell use in tools, sensitive-action authorization review, unbounded-looking agent loops, and possible module-level shared memory.
-- **Reliability, evaluation and testing:** missing pytest-style files/functions/assertions and agent-safety-named test cases; explicit request timeouts; visible retry bounds; broad swallowed exceptions. Coverage is source-pattern discovery, not test execution or a measurement of test quality.
+LangGraph, CrewAI, and AutoGen are recognized when source or manifests indicate their use. Recognition is optional and never prevents scanning an ordinary Python project.
 
-The database keeps five category IDs: `code_quality`, `security`, `prompt_injection`, `agent_safety`, `evaluation_testing`. Memory and privacy checks map to `security` or `agent_safety` rather than adding a sixth category.
+## Detection methods
 
-## Finding contract
+1. Build a bounded inventory of Python files and supported dependency manifests; skip caches, build outputs, virtual environments, binary content, symlinks, and oversized files.
+2. Parse Python with the standard-library AST and run deterministic HalluciNot rules.
+3. Run installed Ruff, Bandit, and Semgrep using fixed arguments and HalluciNot's bundled Semgrep rules.
+4. Run pip-audit only for eligible exact public dependency pins. Do not install or resolve submitted dependencies. Report checks as unavailable when inputs or advisory data are missing.
+5. Discover test files, test functions, and assertions from source inventory only. Never run pytest against a submitted project.
+6. Normalize and deduplicate findings; record tool versions, scan coverage, and warnings.
 
-Every finding has a stable rule ID, category, title, severity, confidence, classification, explanation, remediation, optional relative file/line, bounded redacted evidence, source tool and fingerprint. Severity is prioritization, not exploitability. Classifications distinguish `detected_pattern`, `potential_risk`, `missing_check`, and `manual_review`. Missing tools, unreadable files, unsupported dependency manifests, parser errors, and advisory lookup failures are visible as warnings/partial coverage; they never imply a clean result.
+Analyzer subprocesses have a restricted environment, no shell, time limits, and output limits. Tool absence or failure is visible in scan coverage/warnings.
 
-## Execution boundaries and limitations
+## Finding fields
 
-The engine only reads staged project files, copies bounded Python files into a temporary mirror, and invokes installed analyzer executables with argument arrays, a restricted environment, no shell, and time/output limits. Uploaded code, imports, tests, build systems and installation hooks are never run. pip-audit makes a bounded advisory request for pinned public package names/versions; it does not install packages. The scan task is in-process and limited to one concurrent scan in this MVP; restart can interrupt active scans.
+Each persisted finding includes:
 
-AST heuristics are intentionally narrow and can produce false positives/negatives. Name-based taint hints do not perform full data-flow analysis. Missing safeguards are not provable from arbitrary source. Static analysis cannot establish runtime behavior, actual exploitability, or complete security.
+- Stable rule ID, category, title, severity, confidence, and classification.
+- Description and recommended remediation.
+- Optional project-relative file path and start/end line.
+- Bounded, redacted evidence, source tool, and fingerprint.
+
+Classifications distinguish `detected_pattern`, `potential_risk`, `missing_check`, and `manual_review`. Severity (`critical`, `high`, `medium`, `low`, `info`) communicates priority; confidence (`high`, `medium`, `low`) communicates certainty. Neither proves exploitability.
+
+## Limits
+
+AST and name-based checks are heuristics. They can miss context, produce false positives, and cannot prove that a safeguard is absent or that a project is exploitable. Static analysis cannot establish runtime behavior or prove a project secure. Dependency advisory lookup requires eligible pinned dependencies and network access. The current analyzer tools are not isolated in a hardened container; keep the unauthenticated application on localhost.

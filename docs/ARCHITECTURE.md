@@ -1,59 +1,33 @@
 # Architecture
 
-**Status:** Implementation is present locally; live database integration and browser end-to-end verification are pending. See [session checkpoint](../SESSION_CHECKPOINT.md).
+HalluciNot is one FastAPI backend, one Next.js frontend, and one PostgreSQL database. Scans run in a bounded in-process task; the MVP has no queue or worker service.
 
-## Decisions
+## Main parts
 
-- Frontend: Next.js App Router + TypeScript + Tailwind CSS; Geist and lucide-react. The current UI uses simple native controls and project CSS to keep the MVP small; shadcn/ui is not currently installed.
-- Backend: Python 3.11 + FastAPI + Pydantic + SQLAlchemy 2 + PostgreSQL + Alembic, managed by uv.
-- Analysis: Python stdlib AST plus Bandit, Semgrep, Ruff, pip-audit, pytest-oriented static discovery, and deterministic custom rules.
-- PDF: ReportLab.
-- Keep one backend, one frontend, one PostgreSQL database, and a bounded in-process scan runner for the MVP. Do not add a queue or event bus. Persist scan stage/status and poll ordinary REST endpoints. On restart, mark abandoned active scans interrupted/failed with a clear message.
-- Source remains untrusted; never execute it. Temporary working directories are isolated and removed after analysis where retention policy permits.
+- `backend/app/projects/` validates ZIP and public GitHub imports and manages project records.
+- `backend/app/scans/` creates scans, tracks status, and returns scan history and findings.
+- `backend/app/analysis/` inventories source, runs applicable static analyzers, and normalizes findings.
+- `backend/app/reports/` builds a PDF from persisted scan and finding data.
+- `backend/app/modules/dashboard/` and `health/` expose database-backed dashboard totals and readiness.
+- `backend/app/db/models/` defines Project, Scan, and Finding entities. Alembic owns schema changes.
+- `frontend/src/app/` renders the dashboard, import workflow, project list, scans, findings, and report links from the API.
 
-## Data flow
-
-```text
-ZIP upload / public GitHub URL
-  -> import validation and bounded staging
-  -> Project metadata in PostgreSQL
-  -> Scan record and deterministic analyzer pipeline
-  -> Findings + category metrics persisted
-  -> REST polling and findings UI
-  -> ReportLab PDF from persisted scan data
-```
-
-The analyzer pipeline inventories files, detects Python/framework/dependency context, runs applicable checks under limits, normalizes tool output into findings, records coverage/warnings, and finalizes the scan. Tool absence/failure is visible; do not silently fabricate results. Analyzer subprocesses receive no credentials and no network where practical.
-
-## Proposed repository structure
+## Scan flow
 
 ```text
-backend/
-  pyproject.toml  uv.lock  alembic.ini
-  app/
-    main.py
-    core/                 # settings, database/session, lifespan
-    db/models/            # project, scan, finding
-    modules/health/       # health route
-    modules/dashboard/    # aggregate real counts
-    projects/             # import validation, schemas, project and scan-create routes
-    scans/                # lifecycle, history, details and findings
-    analysis/             # inventory, pipeline, normalization, rules/
-    reports/              # ReportLab generator and route
-  alembic/versions/
-  tests/                  # unit, integration, security
-frontend/
-  src/app/                # responsive dashboard, projects, scan history/details
-  public/                 # HalluciNot wordmark
-docs/
+ZIP upload or public GitHub URL
+  -> validate and stage bounded source
+  -> persist Project and Scan
+  -> scan files with AST and installed static analyzers
+  -> persist normalized Findings, coverage, and warnings
+  -> show status/findings and offer a generated PDF
+  -> remove staged source after a successful scan
 ```
 
-Avoid a generic plugin framework or duplicated service/repository layers without a concrete need. Modules should be understandable to a beginner: route, service, persistence, analyzer, and schema responsibilities are explicit.
+Project source is never executed, imported, built, tested, or installed. Project metadata, scan summaries, and findings remain in PostgreSQL. PDFs are generated on request and are not stored as files. Failed scans may retain staged source for retry.
 
-## Imports and scan execution
+## Data and limitations
 
-ZIP validation and GitHub archive retrieval are documented in [SECURITY](SECURITY.md). GitHub import should download a public repository archive over constrained HTTPS; no shell `git clone` or project build. Scan creation returns a scan ID; an in-process task performs bounded work and persists stage transitions. The UI polls scan detail. This is acceptable for a single-process academic MVP, not a horizontally scaled production job system.
+The database has three core entities: Project has many Scans; Scan has many Findings. Dashboard totals are aggregate database queries. No separate metrics table is needed. Review [Development](DEVELOPMENT.md) for migration guidance and [Analysis Engine](ANALYSIS_ENGINE.md) for analyzer behavior.
 
-## Reuse and replacement
-
-The preserved migration lineage and named PostgreSQL volume remain intact. The new models/migration are additive; no DB migration has yet been applied in this environment. The new frontend is a compact single dashboard that exposes the core project, scan, finding, and report workflows. It is not yet verified against a live DB.
+The scan runner is intentionally simple and single-process. An application restart can interrupt active scans; the service marks abandoned work as interrupted. The MVP has no authentication or production-grade multi-user isolation. Keep it on localhost for demonstrations.

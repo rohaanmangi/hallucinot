@@ -1,45 +1,64 @@
-# Development Guide
+# Development
 
-## Prerequisites
+## Requirements
 
-Python 3.11, uv, Node.js/npm, and Docker Desktop with the existing PostgreSQL Compose service. The project was verified against PostgreSQL 16.16 using the existing `hallucinot_pgdata` volume; preserve that data and apply reviewed additive migrations only.
+- Python 3.11, uv, Node.js 20.9 or newer, npm, and Docker Desktop with Compose.
+- The repository's PostgreSQL Compose service and named `hallucinot_pgdata` volume.
 
-## Start locally
+## Local setup and startup
 
-Copy the placeholder config once and start the existing Compose PostgreSQL service. Do not remove its named volume.
+Run from the repository root in PowerShell. Create `.env` from the placeholder once only; do not replace an existing local configuration.
 
 ```powershell
-Copy-Item .env.example .env
-docker compose up -d postgres
-Set-Location backend
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up -d --wait postgres
+Push-Location backend
 uv sync
 uv run alembic upgrade head
-uv run python -m app
-```
-
-In a second terminal:
-
-```powershell
-Set-Location frontend
+Pop-Location
+Push-Location frontend
 npm ci
+Pop-Location
 npm run dev
 ```
 
-Visit `http://localhost:3000`. The frontend defaults to `http://localhost:8000` for its API. `GET /api/health` reports database readiness. Never expose the unauthenticated MVP on a public network.
+The root development script starts the backend and frontend and waits for the existing PostgreSQL service. The application is available at `http://localhost:3000`; the API is on `http://127.0.0.1:8000`. Use `Ctrl+C` to stop the development processes. Keep the unauthenticated app local. Do not use `docker compose down -v`.
 
-## Checks
+`DATABASE_URL` is required and must match the PostgreSQL credentials and port configured in `.env`. `PROJECT_STORAGE_ROOT` defaults to `var/projects`. ZIP size, archive limits, GitHub request timeout, scan limits, analyzer timeout/output limits, and queued-scan capacity have safe defaults in `backend/app/core/config.py`; adjust only when needed for a local demonstration.
 
-From `backend/`: `uv run ruff format --check app tests`, `uv run ruff check app tests`, `uv run pytest -q`, and `uv run alembic upgrade head --sql`.
+## Tests and quality checks
 
-From `frontend/`: `npm run lint`, `npm run typecheck`, and `npm run build`.
+Backend, from `backend/`:
 
-See [Testing](TESTING.md) and the root [Session Checkpoint](../SESSION_CHECKPOINT.md) for latest verified results and blockers.
+```powershell
+uv run ruff format --check app tests
+uv run ruff check app tests
+uv run pytest -q
+uv run alembic history
+uv run alembic current
+```
 
-## Conventions
+Frontend, from `frontend/`:
 
-- Keep modules and API payloads direct; avoid unnecessary service/repository layers.
-- Change Python dependencies with uv and keep `pyproject.toml`/`uv.lock` aligned; use `npm ci` from the committed frontend lockfile.
-- Migrations are additive and reviewed. Do not reset PostgreSQL or delete Docker volumes.
-- Use benign fixtures and stub external network/tool adapters. Never execute submitted code or tests.
-- Do not read, print, stage, or commit `.env` or credentials. `.env.example` contains placeholders only.
-- No auth, external AI APIs, queue, worker service, or runtime agent execution is part of the MVP.
+```powershell
+npm ci
+npm run lint
+npm run typecheck
+npm run build
+```
+
+Tests use synthetic source and safe temporary fixtures. Do not execute the demonstration project or submitted projects/tests.
+
+## Database migrations
+
+All schema changes must be additive. Check `uv run alembic current` and `uv run alembic history` before a migration. The current database revision is `6c6c8f8f1b21`; the full chain begins at `14a72880d7ad`. Earlier revisions create the previous schema, but remain required ancestors of the current revision for this database and clean installations. Do not delete, squash, rewrite, or downgrade the applied chain. Before applying a migration to a database containing user data, verify the target, make a backup, review generated SQL, then run `uv run alembic upgrade head`. Never reset the database or remove its Docker volume.
+
+## Troubleshooting
+
+- **PostgreSQL not ready:** run `docker compose ps` and `docker compose logs postgres`; confirm port 5433 is available. Preserve the existing volume and inspect the configured endpoint before changing anything.
+- **Database connection failed:** check that `DATABASE_URL` matches `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, and `POSTGRES_PORT` in `.env`. Do not print or share the URL.
+- **Windows async driver event-loop error:** start the API through `uv run python -m app` (the root `npm run dev` launcher uses this supported entry point), not direct `uvicorn` invocation.
+- **Analyzer skipped or warning shown:** install locked backend dependencies with `uv sync`; check the scan's coverage and warnings. Do not install dependencies from an imported project.
+- **Frontend dependency/build issue:** from `frontend/`, run `npm ci`, then the lint, typecheck, and build commands above. `next-env.d.ts`, `.next`, and `tsconfig.tsbuildinfo` are generated and ignored.
+
+Never commit `.env`, local database files, reports, caches, build output, or real credentials. Keep local source staging under the configured ignored storage path.
