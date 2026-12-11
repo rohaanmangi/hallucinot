@@ -3,7 +3,7 @@
 **Updated:** 2026-12-11 (Asia/Karachi)
 **Branch:** `main`
 **Last published baseline:** `c1823a9ceb8ce22621cb33007154393192c895a3` on `origin/main`
-**Implementation checkpoint:** live database verification is complete locally; fixes and this checkpoint are being prepared for commit and push.
+**Implementation checkpoint:** `a070a8c06649f4a02cad452123a75ccc3831b3f5` (`Verify live HalluciNot database integration`); committed locally and pending fast-forward push.
 
 ## Phase status
 
@@ -29,13 +29,13 @@
 - Browser walkthrough is still a verification gap due to unavailable browser automation host, not an app build failure.
 - The integration workflow created three project/scan pairs in the existing `hallucinot` database for verification. They are retained; no test data was deleted.
 - GitHub scanning was tested against the public HalluciNot repository URL. External repositories with other layouts and private GitHub repositories are not covered; private repositories are outside MVP scope.
-- No DB/volume data was reset/deleted. The backup is outside the repository. New implementation fixes and checkpoint updates still need a verified commit and normal fast-forward push; do not force-push.
+- No DB/volume data was reset/deleted. The backup is outside the repository. Commit `a070a8c` contains the integration and analyzer fixes; local commits are pending normal fast-forward push. Do not force-push.
 
 ## Next actions
 
 1. Review the pending source/documentation diff and verify only intended paths are staged; never read or stage `.env`.
 2. If browser automation is available in a later session, perform the dashboard → project import → scan → findings → report walkthrough.
-3. Commit the verified integration and analyzer fixes, push with a normal fast-forward to `origin/main`, and verify `git ls-remote` matches local `HEAD`.
+3. Push the verified local commits with a normal fast-forward to `origin/main`, and verify `git ls-remote` matches local `HEAD`.
 4. Remaining polish is limited to browser end-to-end verification and any issues it reveals. Do not redo completed features or rerun destructive database steps.
 
 ## Recovery preservation
