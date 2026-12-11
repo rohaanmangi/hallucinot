@@ -1,10 +1,10 @@
 # Architecture
 
-**Status:** Planned; no new-product runtime is implemented yet.
+**Status:** Implementation is present locally; live database integration and browser end-to-end verification are pending. See [session checkpoint](../SESSION_CHECKPOINT.md).
 
 ## Decisions
 
-- Frontend: Next.js App Router + TypeScript + Tailwind CSS + shadcn/ui. Apply Impeccable during frontend implementation.
+- Frontend: Next.js App Router + TypeScript + Tailwind CSS; Geist and lucide-react. The current UI uses simple native controls and project CSS to keep the MVP small; shadcn/ui is not currently installed.
 - Backend: Python 3.11 + FastAPI + Pydantic + SQLAlchemy 2 + PostgreSQL + Alembic, managed by uv.
 - Analysis: Python stdlib AST plus Bandit, Semgrep, Ruff, pip-audit, pytest-oriented static discovery, and deterministic custom rules.
 - PDF: ReportLab.
@@ -34,18 +34,17 @@ backend/
     main.py
     core/                 # settings, database/session, lifespan
     db/models/            # project, scan, finding
-    api/                  # router registration and shared dependencies
-    projects/             # import validation, service, repository, routes
-    scans/                # lifecycle, service, repository, routes
+    modules/health/       # health route
+    modules/dashboard/    # aggregate real counts
+    projects/             # import validation, schemas, project and scan-create routes
+    scans/                # lifecycle, history, details and findings
     analysis/             # inventory, pipeline, normalization, rules/
-    reports/              # ReportLab generation and routes
+    reports/              # ReportLab generator and route
   alembic/versions/
   tests/                  # unit, integration, security
 frontend/
-  src/app/                # dashboard, projects, scans
-  src/features/           # projects, scans, findings, reports
-  src/components/         # shared shell and shadcn/ui composition
-  src/lib/                # typed API client, shared utilities
+  src/app/                # responsive dashboard, projects, scan history/details
+  public/                 # HalluciNot wordmark
 docs/
 ```
 
@@ -57,4 +56,4 @@ ZIP validation and GitHub archive retrieval are documented in [SECURITY](SECURIT
 
 ## Reuse and replacement
 
-Potentially reusable after review: FastAPI app/config/session/lifespan conventions, SQLAlchemy/Alembic/PostgreSQL foundation, health check, Next.js shell and typed API-client patterns, ReportLab dependency/patterns, `.gitignore` and local compose concept. Redesign schema, API, UI, security policy and analyzer pipeline. Remove/replace target, evaluation, graph, testing execution and old report behavior only after approval. Preserve local database volume and migration history until a data migration decision is made.
+The preserved migration lineage and named PostgreSQL volume remain intact. The new models/migration are additive; no DB migration has yet been applied in this environment. The new frontend is a compact single dashboard that exposes the core project, scan, finding, and report workflows. It is not yet verified against a live DB.

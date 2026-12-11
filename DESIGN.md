@@ -1,3 +1,3 @@
-# Frontend design status
+# HalluciNot interface direction
 
-The planned frontend uses Next.js, TypeScript, Tailwind CSS and shadcn/ui, with Impeccable during implementation. Design work is pending Phase 3. The current product screens and design direction are specified by [docs/PRD.md](docs/PRD.md) and [CODEX.md](CODEX.md); the old evaluation-console tokens are retired.
+The application is an Operate surface for importing Python projects and reviewing static analysis. Use a quiet, precise visual tone: clear navigation, restrained teal/ink palette, readable tables, meaningful severity colors, and native web controls. Keep import as the main dashboard action. Use color to distinguish shell, selected navigation, and scan states rather than adding decorative effects. Do not use placeholder metrics, fake findings, decorative charts, or claims of proven security. All states (loading, empty, error, queued, running, warning, completed, failed) must be explicit. Respect reduced motion, keyboard focus, and narrow screens.

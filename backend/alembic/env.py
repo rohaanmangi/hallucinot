@@ -14,7 +14,7 @@ target_metadata = Base.metadata
 
 
 def include_name(name: str, type_: str, parent_names: dict[str, str | None]) -> bool:
-    """Ignore database-owned tables that are not part of the application ORM."""
+    """Keep legacy application tables intact while adopting additive new tables."""
     if type_ == "table":
         table_key = parent_names.get("schema_qualified_table_name", name)
         return table_key in target_metadata.tables or (

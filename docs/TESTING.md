@@ -1,22 +1,42 @@
-# Testing Strategy
+# Testing Strategy and Current Results
 
-**Status:** Plan only. The current test suite exercises the old target/evaluation product and is not evidence for the new application.
+Tests use benign fixtures as source text or temporary files; submitted project files are never imported or executed by the test suite.
 
-## Backend
+## Backend checks
 
-- Unit: ZIP path/size policy, GitHub URL policy, analyzer inventory/rules, normalizers, deduplication, finding contracts and report escaping.
-- Security: traversal, symlinks/special entries, duplicate names, ZIP bombs/limits, SSRF/redirect/DNS rules, huge/malformed source, secret redaction, tool timeout/output caps, path and PDF injection.
-- Integration: additive Alembic migration, Project/Scan/Finding persistence and cascade, import APIs, scan lifecycle/restart interruption, findings filters, report consistency.
-- Mock external services/tools. Tests must not execute untrusted repository fixtures; fixtures are data only.
+From `backend/`:
 
-## Frontend
+```powershell
+uv run ruff format --check app tests
+uv run ruff check app tests
+uv run pytest -q
+uv run alembic upgrade head --sql
+```
 
-- Typed API behavior and loading/empty/error/partial states.
-- ZIP and GitHub import validation, project list/detail, scan start/polling/history, finding filters/details and report download.
-- Verify no fabricated metrics and no unsafe evidence rendering; responsive keyboard/accessibility review.
+Current tests cover ZIP safety and limits, GitHub URL policy, project/scan API states, AST rules and redaction, static analyzer tool execution with a marker proving project code was not run, bounded tool output, dependency pin parsing, framework/test discovery, dashboard counts, finding response mapping, and PDF generation/route behavior/escaping. They do not yet cover a real PostgreSQL migration/API lifecycle.
 
-## End-to-end acceptance
+## Frontend checks
 
-Use a benign, local fixture ZIP and mocked GitHub archive/tool adapters. Demonstrate import → scan → persisted findings across categories/coverage → PDF. Verify unavailable tools and interrupted scans are visible. Never use a live third-party repository or execute fixture source as part of acceptance tests.
+From `frontend/`:
 
-Run relevant pytest, Ruff, frontend lint/typecheck/build and migration checks only for an approved implementation phase. Record commands/results; this documentation-only phase does not run application tests.
+```powershell
+npm run lint
+npm run typecheck
+npm run build
+```
+
+The Next.js dashboard uses live `/api/v1` data and provides loading, empty, error and scan-state displays. A live browser walkthrough against PostgreSQL is outstanding.
+
+## Current verification record
+
+- `uv run ruff format app tests`: passed (no remaining formatting changes).
+- `uv run ruff check app tests`: passed.
+- `uv run pytest -q`: **44 passed** after report/dashboard routes, analyzer rules, PDF route checks, sample-project coverage, and reliability rules.
+- `uv lock --check`: passed.
+- `uv run alembic upgrade head --sql`: generated SQL for the additive migration; tables `projects`, `scans`, and `findings` were present. No migration was applied.
+- Frontend `npm.cmd run lint`, `npm.cmd run typecheck`, and `npm.cmd run build`: passed after finding filters and asynchronous scan-detail refresh were added.
+- Docker-backed database migration/integration: not run; Docker daemon unavailable and port 5433 closed. Existing database and named Docker volume were not touched.
+
+## Final acceptance still required
+
+Use a verified disposable Postgres database, not an assumed local database. Preserve and back up the existing volume before any migration. Verify ZIP/GitHub import, scan creation/status, persisted findings and filters, PDF response, cascades, and the browser flow. Re-run all backend/frontend checks and inspect the demo at desktop and mobile widths. Do not execute sample-project source or its tests.

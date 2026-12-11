@@ -1,6 +1,6 @@
 # Product Requirements — HalluciNot
 
-**Status:** Finalized plan; implementation not started. This document describes the approved target product, not the current checkout.
+**Status:** Product requirements remain authoritative; implementation is underway. The local state and verification limits are tracked in [SESSION_CHECKPOINT](../SESSION_CHECKPOINT.md).
 
 ## Purpose and users
 
@@ -27,10 +27,10 @@ HalluciNot is an **AI Agent Code Auditor & Security Analyzer** for students and 
 ## Categories and terminology
 
 - **Code Quality:** Ruff diagnostics and deterministic maintainability patterns.
-- **Security:** Bandit, Semgrep, pip-audit and custom rules for unsafe code/dependencies/secrets.
+- **Security and privacy:** Bandit, Semgrep, pip-audit and deterministic checks for unsafe code, dependency advisories, credential exposure, input-derived paths/network destinations, and shared-memory/logging review.
 - **Prompt Injection Risks:** source patterns that place untrusted text in instructions, prompts, tool results or retrieval context without visible boundaries/validation. Static heuristics can miss context and produce false positives.
-- **Agent Architecture and Tool Safety:** optional framework detection; broad tool permissions, unsafe dynamic execution, unvalidated tool arguments, dangerous side effects and missing approval boundaries.
-- **Evaluation and Testing Coverage:** presence/structure of tests, adversarial/evaluation cases, coverage configuration and safeguards. Do not execute project tests.
+- **Agent Architecture and Tool Safety:** optional framework detection; tool argument declarations, dangerous tool options, dynamic execution, sensitive actions lacking obvious authorization, unbounded-looking agent loops, and module-level shared-memory review.
+- **Reliability, Evaluation and Testing Coverage:** static test discovery, assertions, and basic timeout/reliability checks. Do not execute project tests.
 
 Classifications: `detected_pattern`, `potential_risk`, `missing_check`, `manual_review`. Severity: `critical`, `high`, `medium`, `low`, `info`. Confidence: `high`, `medium`, `low`. A finding may include a concise sanitized code excerpt, but never claims exploitability from static evidence alone.
 
@@ -38,7 +38,7 @@ Classifications: `detected_pattern`, `potential_risk`, `missing_check`, `manual_
 
 Navigation: Dashboard, Projects, Scan History. Screens: dashboard; project list/detail; ZIP/GitHub import; new scan; scan progress/status; scan details; finding evidence/remediation; scan history; PDF download.
 
-MVP acceptance: fresh documented setup; safe ZIP and public GitHub imports; automatic scan lifecycle persisted in PostgreSQL; all five categories represented with real results or explicit unavailable/coverage notes; findings trace to source evidence; no submitted code execution; PDF matches stored scan; dashboard/history use real data; tests cover import/security/analyzer/API/UI essentials; complete demonstrable workflow without API keys.
+MVP acceptance: fresh documented setup; safe ZIP and public GitHub imports; automatic scan lifecycle persisted in PostgreSQL; all five stored categories represented with results or explicit unavailable/coverage notes; findings trace to source evidence; no submitted code execution; PDF matches stored scan; dashboard/history use aggregate backend data; tests cover import/security/analyzer/API essentials; complete demonstrable workflow without API keys. Live DB and browser acceptance remain outstanding.
 
 ## Exclusions
 

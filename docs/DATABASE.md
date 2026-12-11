@@ -1,6 +1,6 @@
 # Database Design
 
-**Status:** Planned. Existing schema belongs to the old product; no new schema has been applied.
+**Status:** Project/Scan/Finding ORM models and additive migration are implemented. Offline SQL generation is verified; no database migration has been applied. Preserve existing rows/tables and the `hallucinot_pgdata` volume.
 
 Use PostgreSQL and SQLAlchemy 2 with Alembic. Keep three core entities; calculate dashboard totals from queries and category coverage from stored scan summary JSON/columns only if needed. Avoid a separate metrics table in MVP.
 
@@ -31,8 +31,8 @@ Use UTC timestamps, bounded fields, and database constraints for enums/statuses 
 
 ## Relationships and retention
 
-Project 1—many Scan; Scan 1—many Finding. Deleting a project should clearly explain that its scans/findings will also be removed, then cascade in one transaction. MVP should provide explicit project deletion and configurable source staging cleanup. Define retention duration for temporary source before Phase 1; default to deleting staging after scan while retaining metadata/findings. PDF can be generated from stored scan data and need not be stored as a file.
+Project 1—many Scan; Scan 1—many Finding. Deleting a project cascades its scans/findings. The current importer removes source after successful scan while retaining metadata/findings; failed scans retain staged source for retry. PDF is generated from stored scan data and is not saved as a file.
 
 ## Migration strategy
 
-The checkout contains an existing Alembic lineage and PostgreSQL volume for the old product. Do not reset/drop tables or volume. Add new tables through additive migrations and retain old tables/records initially. Confirm actual deployed Alembic revision and DB backup before migration. Old targets/evaluations do not map directly to Projects/Scans/Findings; preserve them untouched unless a separately reviewed migration is approved. Defer destructive retirement until new app works and data disposition is explicit.
+The repository retains the previous Alembic lineage and PostgreSQL volume. The new revision adds tables and preserves earlier tables/records. Offline SQL generation passed; the migration has not been applied because the Docker database was unavailable. Verify the target database and a safe backup before applying it. Do not reset/drop tables or volumes or attempt an unreviewed data mapping.

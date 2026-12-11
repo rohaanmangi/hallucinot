@@ -1,33 +1,33 @@
 # Security and Import Requirements
 
-**Status:** Required design constraints for implementation; not yet implemented or independently validated.
+**Implementation status:** ZIP/GitHub intake controls, redaction, bounded analyzer subprocesses, sanitized API errors, and PDF escaping are implemented and covered by unit tests. A live service audit and end-to-end database test remain pending. This local academic MVP has no authentication; do not expose it to an untrusted network.
 
 ## Threat model
 
-ZIP contents, GitHub repository files, filenames, source comments, dependency manifests, and analyzer output are untrusted. Risks include archive traversal/bombs, SSRF, malicious files/config, resource exhaustion, HTML/PDF injection, secret disclosure, and accidental code execution.
+ZIP/GitHub contents, paths, source comments, manifests, analyzer output, and findings are untrusted. Relevant risks include archive traversal/bombs, SSRF, resource exhaustion, analyzer misuse, code execution, secret disclosure, and HTML/PDF injection.
 
 ## ZIP intake
 
-- Cap HTTP request/body size, compressed and expanded bytes, file count, path length, nesting depth, and per-file size; reject encrypted archives and unsupported compression.
-- Inspect entries before extraction. Reject absolute paths, drive/UNC paths, `..` traversal, symlinks, hardlinks, devices and other special files. Resolve each destination and verify it stays beneath a fresh per-import temporary root.
-- Reject duplicate/conflicting normalized paths. Stream with byte quotas; do not trust declared ZIP sizes or compression ratios.
-- Ignore VCS, virtualenv, caches, build outputs and binary files; bound content read for analysis.
-- Use random isolated staging directories, restrictive permissions, cleanup on every failure and after analysis. Do not expose host paths.
+The API caps the request body. Archive validation checks compressed/expanded size, file count, per-file size, suspicious compression ratios, duplicate paths, encryption/compression types, absolute/traversing/non-portable paths, and symlink/special file types before bounded extraction. Files are written under a random temporary staging directory and atomically moved to an ID-derived storage directory. VCS, virtualenv, cache, build and package directories are skipped. Source is removed after a successful scan; project metadata/findings remain until the project is deleted. Failed scans leave source available for retry. Do not delete Docker/Postgres data during cleanup.
 
 ## Public GitHub import
 
-- Accept canonical public `https://github.com/{owner}/{repo}` URLs only; reject credentials, alternate schemes/ports, query/fragment, local/IP hosts, private/internal repos and arbitrary archive URLs.
-- Resolve repository metadata/archive through a constrained HTTPS client; validate redirects remain on explicitly allowlisted GitHub hosts, revalidate resolved addresses against private/link-local/loopback/reserved ranges, and cap redirects/time/download size/time.
-- No private tokens, SSH URLs or user credentials. Record resolved commit SHA for reproducibility. Do not use shell `git clone`.
+Accept only canonical public `https://github.com/{owner}/{repo}` URLs without credentials, ports, query or fragment. Resolve repository metadata through HTTPS; accept only `api.github.com` and `codeload.github.com`; check DNS answers are globally routable before requests and redirects; disable inherited proxy configuration; cap response bytes and request timeouts; pin the downloaded archive to a resolved commit SHA. No shell `git clone`, private token, or project execution is used.
 
-## Analyzer isolation
+DNS checks reduce SSRF risk but are not a substitute for network-layer egress controls and may have DNS-rebinding/TOCTOU limitations. Use only on a trusted local demo host until stronger isolation is available.
 
-Never import, run, test, install, build, or execute submitted source. Analyzer commands use trusted installed binaries and HalluciNot-owned configuration, argument arrays, fixed working directory, bounded time/output/resources, minimal environment, no inherited secrets, and no network where practical. Treat filename and tool output as untrusted. In-process static parsing may still have parser/resource risks, so cap inputs and isolate where practical.
+## Analyzer boundary
+
+Never import, run, test, install, build, or execute submitted source. Copy only bounded Python files to a temporary mirror for analyzers. Run installed binaries with fixed arguments, no shell, minimal environment, temporary home, output caps and timeouts. pip-audit uses exact public pins and the advisory service; no dependency installation or project resolution. Tool output is parsed and redacted before persistence. Semgrep uses only the bundled rules file; no project-supplied config/plugins.
+
+The analyzers are subprocesses, not a hardened container sandbox. A malicious analyzer input could still exploit a parser/tool vulnerability. Keep tool versions current and run local-only until stronger OS/process isolation is added.
 
 ## Data and presentation
 
-Retain project metadata and findings only as long as useful; delete staged source after scan by default. Define project deletion/cascade behavior. Do not log raw source, secrets, environment values, or full analyzer output. Redact likely secrets in evidence. Escape HTML and PDF text and cap excerpts. Avoid loading untrusted Markdown/HTML. Do not include source code broadly in reports.
+Credential-like literal values are excluded from custom-rule evidence; common token formats are redacted from analyzer evidence/descriptions. Findings use relative paths and bounded excerpts. PDFs escape text before ReportLab paragraph rendering and cap evidence/description sizes. Frontend renders data as React text, not HTML. Project source is temporary; only project metadata, scan data and findings persist. Deleting a project cascades scans/findings.
 
-## Claims
+Never log secrets, raw archives, environment variables, or full analyzer output. `.env` is local-only and must not be read, staged, or committed during repository work. The example config contains placeholders only.
 
-Explain that static analysis is incomplete, may produce false positives/negatives, and cannot establish runtime security or actual exploitability. Distinguish detected patterns, potential risks, missing checks and manual-review recommendations. Do not turn missing analyzer capability into a clean bill of health.
+## Claims and deployment
+
+Static analysis is incomplete and can miss context, produce false positives, or fail to detect vulnerabilities. It cannot prove runtime security or exploitability. The current MVP has no user authentication, multi-tenant boundary, worker isolation, or production-grade job durability. Keep it on localhost for academic demonstrations and never treat an empty report as certification.

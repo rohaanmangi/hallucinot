@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 48" role="img" aria-labelledby="title">
+  <title id="title">HalluciNot — AI code auditor</title>
+  <g fill="none" stroke="#176b68" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4">
+    <path d="M22 3.5 39 10v12.2c0 10.4-7.2 17.5-17 22.3C12.2 39.7 5 32.6 5 22.2V10z"/>
+    <path d="m17 17-5 5 5 5M27 17l5 5-5 5M24 14l-4 16"/>
+    <circle cx="22" cy="3.5" r="1.5" fill="#176b68" stroke="none"/>
+  </g>
+  <text x="51" y="32" fill="#18343a" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="25" font-weight="700" letter-spacing="-1.2">HalluciNot</text>
+</svg>

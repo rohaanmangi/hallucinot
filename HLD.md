@@ -1,3 +1,3 @@
 # Architecture location
 
-The authoritative planned architecture is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The previous orchestration architecture is retired and is not a requirement for HalluciNot's new product.
+The authoritative architecture and current verification limits are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [SESSION_CHECKPOINT.md](SESSION_CHECKPOINT.md).

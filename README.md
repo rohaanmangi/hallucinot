@@ -1,32 +1,31 @@
 # HalluciNot
 
-**AI Agent Code Auditor & Security Analyzer** — planned Python project scanner for code quality, security, prompt injection risks, agent tool safety, and evaluation practices.
+**AI Agent Code Auditor & Security Analyzer** is a Python static-analysis platform for reviewing source projects without running them. Import a ZIP or public GitHub repository, start a scan, review findings, and download a PDF report.
 
-> **Status:** Product reset and planning only. The existing checkout still contains the previous AI endpoint testing application. The new product described here is planned and has not been implemented. Do not treat old screens, APIs, tests, or setup instructions as the new product.
+> **Implementation status (2026-12-11):** Backend APIs and analyzer, the initial frontend, and PDF generation are present in the local worktree. Backend Ruff and tests pass; frontend lint, TypeScript, and production build pass. Database-backed integration and a browser end-to-end run are still unverified because the configured Compose/PostgreSQL endpoint is unavailable. No migration has been applied.
 
-HalluciNot will accept a Python source project as a ZIP upload or a public GitHub repository URL. It will inspect source statically; it will not run submitted code or require model-provider credentials. Analysis will combine Python AST rules with Bandit, Semgrep, Ruff, pip-audit, and Pytest discovery/results where safely available. Findings describe detected patterns, potential risks, missing checks, or manual-review recommendations. They do not prove runtime security or exploitability.
+## What it checks
 
-## Planned MVP workflow
+- Python code quality, security and dependency risk.
+- Potential prompt injection and unsafe prompt construction.
+- Agent tool permissions, validation and architecture concerns.
+- Memory/privacy patterns such as shared module-level memory or credential-like values in logs.
+- Evaluation and testing practices, identified statically; submitted test code is never run.
 
-1. Import a Python project from ZIP or a public GitHub URL.
-2. Review the project and start a scan.
-3. HalluciNot automatically detects applicable files/frameworks and runs bounded checks.
-4. Review scan status, evidence, severity, and remediation; download a PDF report.
+Findings describe detected patterns, potential risks, missing checks, or manual-review recommendations. Static analysis does not prove runtime security or exploitability. Framework recognition for LangGraph, CrewAI, AutoGen, and custom agents is optional.
 
-Framework recognition is optional: LangGraph, CrewAI, AutoGen, and custom Python agents are analysis targets, not HalluciNot runtime dependencies.
+`examples/static_agent_sample/` contains an intentionally unsafe, source-only example for demonstrations. Do not execute or import it.
 
-## Planned stack
+## Stack
 
-- Frontend: Next.js, TypeScript, Tailwind CSS, shadcn/ui; Impeccable during later UI implementation.
-- Backend: Python 3.11, FastAPI, SQLAlchemy, PostgreSQL, Alembic, Pydantic, uv.
-- Analysis: Python AST, Bandit, Semgrep, Ruff, pip-audit, pytest, deterministic HalluciNot rules.
+- Frontend: Next.js App Router, React, TypeScript, Tailwind CSS, lucide-react, Geist.
+- Backend: Python 3.11, FastAPI, Pydantic Settings, SQLAlchemy 2, PostgreSQL, Alembic, uv.
+- Analysis: Python AST, Bandit, Semgrep, Ruff, pip-audit, deterministic rules and static pytest discovery.
 - Reports: ReportLab.
 
-Exact compatibility and versions will be pinned during implementation. Keep dependencies purposeful; see [Architecture](docs/ARCHITECTURE.md).
+## Local development
 
-## Planned local setup
-
-Prerequisites: Python 3.11, uv, Node.js/npm, and Docker Compose with PostgreSQL. After the planned implementation exists, the intended setup will resemble:
+Prerequisites: Python 3.11, [uv](https://docs.astral.sh/uv/), Node.js/npm, and Docker Desktop with Docker Compose. These are development instructions; database integration was not available during this implementation session.
 
 ```powershell
 Copy-Item .env.example .env
@@ -34,27 +33,40 @@ docker compose up -d postgres
 Set-Location backend
 uv sync
 uv run alembic upgrade head
-Set-Location ..\frontend
-npm install
+uv run uvicorn app.main:app --reload
+```
+
+In another terminal:
+
+```powershell
+Set-Location frontend
+npm ci
 npm run dev
 ```
 
-These commands are **not currently verified** for the new product. Configuration names, scripts, and ports will be finalized during implementation. Never commit `.env`; use placeholders in `.env.example` only. See [Development](docs/DEVELOPMENT.md).
+Open `http://localhost:3000`; the API defaults to `http://localhost:8000`. `.env` is local-only and must never be committed. The Compose service uses the existing named volume `hallucinot_pgdata`; do not remove it or use `docker compose down -v`.
+
+## Verification
+
+From `backend/`:
+
+```powershell
+uv run ruff format --check app tests
+uv run ruff check app tests
+uv run pytest -q
+uv run alembic upgrade head --sql
+```
+
+From `frontend/`:
+
+```powershell
+npm run lint
+npm run typecheck
+npm run build
+```
+
+At the current checkpoint, backend tests pass (44 tests), Ruff passes, and frontend lint/typecheck/build pass. Offline Alembic SQL generation succeeds. Live database migration and the complete browser workflow remain to be verified.
 
 ## Documentation
 
-- [Product requirements](docs/PRD.md)
-- [Architecture and structure](docs/ARCHITECTURE.md)
-- [Implementation roadmap](docs/ROADMAP.md)
-- [Database](docs/DATABASE.md)
-- [API](docs/API.md)
-- [Analysis engine](docs/ANALYSIS_ENGINE.md)
-- [Security](docs/SECURITY.md)
-- [Testing](docs/TESTING.md)
-- [Development](docs/DEVELOPMENT.md)
-- [Change log](CHANGELOG.md)
-- [Authoritative Codex instructions](CODEX.md)
-
-## Current checkout and approval boundary
-
-This repository still contains the previous chatbot/API evaluation implementation, its dependencies and its Git history. Existing uncommitted changes, ignored local environment/configuration, database volume, and Docker data must be preserved until explicit approval. The proposed cleanup and GitHub history replacement procedure is recorded in [ROADMAP](docs/ROADMAP.md). No implementation, cleanup, database reset, commit, or push is authorized by this planning package.
+See [PRD](docs/PRD.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Analysis engine](docs/ANALYSIS_ENGINE.md), [Security](docs/SECURITY.md), [Database](docs/DATABASE.md), [Testing](docs/TESTING.md), [Development](docs/DEVELOPMENT.md), [Roadmap](docs/ROADMAP.md), [Changelog](CHANGELOG.md), and the [session checkpoint](SESSION_CHECKPOINT.md). [CODEX.md](CODEX.md) is the single authoritative implementation instruction file.

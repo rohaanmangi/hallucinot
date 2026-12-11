@@ -51,6 +51,7 @@ logs/
 *.pdf
 !docs/submission-template.pdf
 .impeccable/shots/
+var/
 *.db
 *.sqlite
 *.sqlite3
