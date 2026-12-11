@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session
 from app.db.models.scan import Scan
+from app.scans.schemas import ScanOut, coverage_response
 
 router = APIRouter(prefix="/api/v1/scans", tags=["scans"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -56,7 +57,7 @@ async def list_scans(
     ]
 
 
-@router.get("/{scan_id}")
+@router.get("/{scan_id}", response_model=ScanOut)
 async def get_scan(scan_id: UUID, request: Request, session: SessionDep):
     scan = await session.get(Scan, scan_id)
     if scan is None:
@@ -68,7 +69,7 @@ async def get_scan(scan_id: UUID, request: Request, session: SessionDep):
         "status": scan.status,
         "analyzer_version": scan.analyzer_version,
         "tool_versions": scan.tool_versions,
-        "coverage": scan.coverage,
+        "coverage": coverage_response(scan.coverage),
         "warnings": scan.warnings,
         "error_summary": scan.error_summary,
         "created_at": scan.created_at,

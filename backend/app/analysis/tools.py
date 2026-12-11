@@ -11,12 +11,13 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from app.analysis.contracts import FindingDraft
-from app.analysis.rules.python_ast import SECRET_VALUE, fingerprint_finding
+from app.analysis.redaction import redact_sensitive_text
+from app.analysis.rules.python_ast import fingerprint_finding
 from app.core.config import Settings
 
 PACKAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,200}$")
 PINNED_REQUIREMENT = re.compile(
-    r"^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^]]+])?\s*==\s*([A-Za-z0-9_.+!-]+)"
+    r"^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^]]+])?\s*==\s*([A-Za-z0-9_.+!-]+)\s*$"
 )
 
 
@@ -148,10 +149,10 @@ def _evidence(root: Path, relative: str | None, line: int | None) -> str | None:
     if not relative or not line or line < 1:
         return None
     try:
-        source_line = (root / relative).read_text(encoding="utf-8").splitlines()[line - 1]
+        source = (root / relative).read_text(encoding="utf-8")
+        source_line = redact_sensitive_text(source).splitlines()[line - 1]
     except (OSError, UnicodeDecodeError, IndexError):
         return None
-    source_line = SECRET_VALUE.sub("[redacted credential]", source_line)
     return "".join(char for char in source_line if char.isprintable() or char in "\t")[:800]
 
 
@@ -216,10 +217,35 @@ def _manifest_requirements(root: Path) -> tuple[list[str], list[str], str | None
                 "from dependency auditing."
             )
             continue
-        for line in lines:
-            match = PINNED_REQUIREMENT.match(line)
-            if match:
-                package_versions[match.group(1).casefold().replace("_", "-")] = match.group(2)
+        candidate_versions: dict[str, str] = {}
+        unsupported = False
+        for line in active_lines:
+            match = PINNED_REQUIREMENT.fullmatch(line)
+            if not match:
+                unsupported = True
+                break
+            package_name = match.group(1).casefold().replace("_", "-")
+            package_version = match.group(2)
+            previous = candidate_versions.get(package_name)
+            if previous is not None and previous != package_version:
+                unsupported = True
+                break
+            candidate_versions[package_name] = package_version
+        if unsupported:
+            warnings.append(
+                f"{candidate.name} includes dependency forms or conflicting pins that are "
+                "not safely supported; the file was excluded from dependency auditing."
+            )
+            continue
+        for package_name, package_version in candidate_versions.items():
+            previous = package_versions.get(package_name)
+            if previous is not None and previous != package_version:
+                warnings.append(
+                    f"Requirements variants declare conflicting pins for {package_name}; "
+                    "the conflicting inputs were excluded from dependency auditing."
+                )
+                return [], warnings, None
+            package_versions[package_name] = package_version
     if package_versions:
         return (
             [f"{name}=={item}" for name, item in sorted(package_versions.items())],
@@ -278,7 +304,7 @@ def _tool_issue(
             in {"detected_pattern", "potential_risk", "missing_check", "manual_review"}
             else "manual_review"
         ),
-        description=SECRET_VALUE.sub("[redacted credential]", description)[:2000],
+        description=description[:2000],
         remediation=remediation[:2000],
         file_path=relative[:1000] if relative else None,
         start_line=line,
@@ -511,12 +537,16 @@ def run_pip_audit(
                     vulnerability.get("description")
                     or f"{name} {pinned} matches {vulnerability_id}."
                 )
+                description = (
+                    f"{description} pip-audit output did not provide a severity value; "
+                    "severity is not inferred."
+                )
                 findings.append(
                     _tool_issue(
                         "security",
                         f"dependency.{vulnerability_id}",
-                        f"Known vulnerability in {name}",
-                        "medium",
+                        f"Known vulnerability in {name} {pinned}",
+                        "info",
                         "high",
                         "detected_pattern",
                         description,
@@ -528,4 +558,10 @@ def run_pip_audit(
                         source_root,
                     )
                 )
+    if manifest_warnings and result.status == "completed":
+        result.status = "failed"
+        result.reason = (
+            "Some dependency inputs were excluded, so the audit does not cover every "
+            "declared dependency."
+        )
     return findings, result, len(requirements), manifest_warnings

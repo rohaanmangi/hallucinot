@@ -1,4 +1,3 @@
-import json
 from io import BytesIO
 from typing import Annotated
 from uuid import UUID
@@ -12,10 +11,12 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analysis.redaction import redact_sensitive_text
 from app.core.database import get_session
 from app.db.models.finding import Finding
 from app.db.models.project import Project
 from app.db.models.scan import Scan
+from app.scans.schemas import coverage_response
 
 router = APIRouter(prefix="/api/v1/scans", tags=["reports"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -29,7 +30,7 @@ def render_report(project_name: str, scan: Scan, findings: list[Finding]) -> byt
     styles = getSampleStyleSheet()
     story = [
         Paragraph("HalluciNot Code Audit", styles["Title"]),
-        Paragraph(escape(project_name), styles["Heading2"]),
+        Paragraph(escape(redact_sensitive_text(project_name)), styles["Heading2"]),
         Paragraph(f"Scan status: {escape(scan.status)}", styles["BodyText"]),
         Paragraph(f"Scan ID: {scan.id}", styles["BodyText"]),
         Paragraph(
@@ -37,7 +38,8 @@ def render_report(project_name: str, scan: Scan, findings: list[Finding]) -> byt
             styles["BodyText"],
         ),
         Paragraph(
-            f"Analyzer version: {escape(scan.analyzer_version or 'Unavailable')}",
+            "Analyzer version: "
+            f"{escape(redact_sensitive_text(scan.analyzer_version or 'Unavailable'))}",
             styles["BodyText"],
         ),
         Paragraph(
@@ -50,31 +52,80 @@ def render_report(project_name: str, scan: Scan, findings: list[Finding]) -> byt
     if scan.tool_versions:
         story.append(Paragraph("Analyzer versions", styles["Heading2"]))
         tool_versions = ", ".join(
-            f"{escape(str(name))}: {escape(str(value))}"
+            f"{escape(redact_sensitive_text(str(name)))}: "
+            f"{escape(redact_sensitive_text(str(value)))}"
             for name, value in sorted(scan.tool_versions.items())
         )
         story.append(Paragraph(tool_versions[:4000], styles["BodyText"]))
-    if scan.coverage:
-        story.append(Paragraph("Coverage and limitations", styles["Heading2"]))
-        coverage_text = json.dumps(scan.coverage, sort_keys=True, ensure_ascii=True)[:12000]
-        story.append(Paragraph(escape(coverage_text).replace("\n", "<br/>"), styles["Code"]))
+    coverage = coverage_response(scan.coverage)
+    story.append(Paragraph("Analysis coverage", styles["Heading2"]))
+    if not coverage.detail_available:
+        story.append(
+            Paragraph(
+                "Detailed per-check coverage is unavailable for this scan; "
+                "category coverage is unknown. "
+                f"Scan lifecycle status: {escape(scan.status)}.",
+                styles["BodyText"],
+            )
+        )
+    else:
+        story.append(
+            Paragraph(
+                f"Analysis coverage status: {escape(coverage.overall_status)}. "
+                f"Scan lifecycle status: {escape(scan.status)}.",
+                styles["BodyText"],
+            )
+        )
+        labels = {
+            "code_quality": "Code quality",
+            "security": "Security",
+            "prompt_injection": "Prompt injection risks",
+            "agent_safety": "Agent architecture and tool safety",
+            "evaluation_testing": "Evaluation and testing",
+        }
+        checks_by_id = {item.id: item for item in coverage.checks}
+        for category, label in labels.items():
+            summary = coverage.categories.get(category)
+            category_status = summary.status if summary else "unknown"
+            story.append(
+                Paragraph(
+                    f"{escape(label)}: {escape(category_status.replace('_', ' '))}",
+                    styles["Heading4"],
+                )
+            )
+            for check_id in summary.checks if summary else []:
+                check = checks_by_id.get(check_id)
+                if check is None:
+                    continue
+                story.append(
+                    Paragraph(
+                        f"• {escape(check.name)} — {escape(check.status.replace('_', ' '))}: "
+                        f"{escape(redact_sensitive_text(check.explanation))}",
+                        styles["BodyText"],
+                    )
+                )
+    if coverage.limitations:
+        story.append(Paragraph("Analysis limitations", styles["Heading4"]))
+        story.extend(
+            Paragraph(f"• {escape(str(note))}", styles["BodyText"]) for note in coverage.limitations
+        )
     if scan.warnings:
         story.append(Paragraph("Scan warnings", styles["Heading2"]))
         story.extend(
-            Paragraph(f"• {escape(str(note)[:1000])}", styles["BodyText"])
+            Paragraph(f"• {escape(redact_sensitive_text(str(note))[:1000])}", styles["BodyText"])
             for note in scan.warnings[:50]
         )
     story.extend([Spacer(1, 12), Paragraph(f"Findings ({len(findings)})", styles["Heading2"])])
     rows = [["Severity", "Category", "Finding", "Location"]]
     for finding in findings:
-        location = finding.file_path or "Project"
+        location = redact_sensitive_text(finding.file_path or "Project")
         if finding.start_line:
             location += f":{finding.start_line}"
         rows.append(
             [
                 finding.severity.upper(),
                 finding.category.replace("_", " "),
-                Paragraph(escape(finding.title), styles["BodyText"]),
+                Paragraph(escape(redact_sensitive_text(finding.title)), styles["BodyText"]),
                 Paragraph(escape(location), styles["Code"]),
             ]
         )
@@ -92,29 +143,38 @@ def render_report(project_name: str, scan: Scan, findings: list[Finding]) -> byt
     )
     story.append(table)
     for finding in findings:
-        location = finding.file_path or "Project"
+        location = redact_sensitive_text(finding.file_path or "Project")
         if finding.start_line:
             location += f":{finding.start_line}"
         story.extend(
             [
                 Spacer(1, 12),
-                Paragraph(escape(finding.title[:240]), styles["Heading3"]),
+                Paragraph(escape(redact_sensitive_text(finding.title)[:240]), styles["Heading3"]),
                 Paragraph(
                     f"{escape(finding.severity.upper())} · "
                     f"{escape(finding.category.replace('_', ' '))} · "
                     f"{escape(finding.classification.replace('_', ' '))} · "
                     f"{escape(finding.confidence)} confidence · "
-                    f"{escape(finding.source_tool)} · {escape(location[:1000])}",
+                    f"{escape(redact_sensitive_text(finding.source_tool))} · "
+                    f"{escape(location[:1000])}",
                     styles["BodyText"],
                 ),
-                Paragraph(escape(finding.description[:2000]), styles["BodyText"]),
+                Paragraph(
+                    escape(redact_sensitive_text(finding.description)[:2000]), styles["BodyText"]
+                ),
                 Paragraph("Evidence", styles["Heading4"]),
                 Paragraph(
-                    escape((finding.evidence or "No source excerpt available.")[:1000]),
+                    escape(
+                        redact_sensitive_text(finding.evidence or "No source excerpt available.")[
+                            :1000
+                        ]
+                    ),
                     styles["Code"],
                 ),
                 Paragraph("Suggested remediation", styles["Heading4"]),
-                Paragraph(escape(finding.remediation[:2000]), styles["BodyText"]),
+                Paragraph(
+                    escape(redact_sensitive_text(finding.remediation)[:2000]), styles["BodyText"]
+                ),
             ]
         )
     document.build(story)

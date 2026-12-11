@@ -66,6 +66,13 @@ p { line-height: 1.55; }
 .badge.completed, .badge.completed_with_warnings { background: #e2f3ec; color: #21624d; }
 .badge.running, .badge.queued { background: #fff2d8; color: #76500d; }
 .badge.failed, .badge.interrupted { background: #fde9e6; color: #8e302a; }
+.badge.partial, .badge.skipped { background: #fff2d8; color: #76500d; }
+.badge.not_applicable, .badge.unknown { background: #edf1ef; color: #465c5e; }
+.coverage-list { margin-top: 8px; }
+.coverage-category { padding: 12px 0; border-top: 1px solid #e7eeeb; }
+.coverage-category-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+.coverage-checks { margin: 8px 0 0; padding-left: 19px; color: #385255; font-size: 12px; line-height: 1.55; }
+.coverage-checks li + li { margin-top: 7px; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
 th { padding: 10px 12px; color: var(--muted); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--line); }

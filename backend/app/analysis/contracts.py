@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from app.analysis.redaction import redact_sensitive_text
+
 FINDING_CATEGORIES = {
     "code_quality",
     "security",
@@ -28,6 +30,20 @@ class FindingDraft:
     evidence: str | None = None
     source_tool: str = "hallucinot"
     fingerprint: str | None = None
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "rule_id",
+            "title",
+            "description",
+            "remediation",
+            "file_path",
+            "evidence",
+            "source_tool",
+        ):
+            value = getattr(self, field_name)
+            if value is not None:
+                object.__setattr__(self, field_name, redact_sensitive_text(value))
 
 
 @dataclass

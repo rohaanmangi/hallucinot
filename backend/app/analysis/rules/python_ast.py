@@ -4,11 +4,8 @@ import re
 from pathlib import Path
 
 from app.analysis.contracts import FindingDraft
+from app.analysis.redaction import redact_sensitive_text
 
-SECRET_VALUE = re.compile(
-    r"(?i)(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|"
-    r"AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,})"
-)
 SECRET_NAME = re.compile(r"(?i)(api[_-]?key|secret|password|token|credential)")
 PLACEHOLDER = re.compile(r"(?i)(example|sample|placeholder|your[_ -]|changeme|dummy|test[_ -])")
 TAINTED_NAME = re.compile(r"(?i)(user|input|query|message|content|retriev|tool[_-]?result|context)")
@@ -51,7 +48,7 @@ def _mentions_tainted(node: ast.AST) -> bool:
 
 
 def _sanitize_evidence(value: str) -> str:
-    sanitized = SECRET_VALUE.sub("[redacted credential]", value)
+    sanitized = redact_sensitive_text(value)
     sanitized = "".join(char for char in sanitized if char.isprintable() or char in "\t")
     return sanitized[:800]
 
@@ -59,6 +56,7 @@ def _sanitize_evidence(value: str) -> str:
 class _RuleVisitor(ast.NodeVisitor):
     def __init__(self, source: str, relative_path: str) -> None:
         self.source = source
+        self.evidence_lines = redact_sensitive_text(source).splitlines()
         self.relative_path = relative_path
         self.findings: list[FindingDraft] = []
         self.tool_depth = 0
@@ -79,8 +77,7 @@ class _RuleVisitor(ast.NodeVisitor):
     ) -> None:
         line = getattr(node, "lineno", None)
         if evidence is None and line:
-            lines = self.source.splitlines()
-            evidence = lines[line - 1] if line <= len(lines) else None
+            evidence = self.evidence_lines[line - 1] if line <= len(self.evidence_lines) else None
         self.findings.append(
             FindingDraft(
                 category=category,
@@ -205,15 +202,25 @@ class _RuleVisitor(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         called = _call_name(node.func)
         short_name = called.split(".")[-1]
-        if short_name in {"eval", "exec"}:
+        dynamic_name = None
+        if isinstance(node.func, ast.Name) and node.func.id in {"eval", "exec"}:
+            dynamic_name = node.func.id
+        elif (
+            isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "builtins"
+            and node.func.attr in {"eval", "exec"}
+        ):
+            dynamic_name = node.func.attr
+        if dynamic_name:
             self._add(
-                f"python.dynamic-{short_name}",
+                f"python.dynamic-{dynamic_name}",
                 "Dynamic code evaluation pattern",
                 "security",
                 "high",
                 "detected_pattern",
                 node,
-                f"The source calls {short_name}(), which evaluates a string as Python code. "
+                f"The source calls {dynamic_name}(), which evaluates a string as Python code. "
                 "Static analysis cannot determine whether the input is attacker-controlled.",
                 "Replace dynamic evaluation with explicit data parsing or tightly constrained "
                 "operations; validate all inputs.",
@@ -540,7 +547,11 @@ def fingerprint_finding(finding: FindingDraft) -> str:
             finding.rule_id,
             finding.file_path or "",
             str(finding.start_line or 0),
+            str(finding.end_line or 0),
             finding.title,
+            finding.classification,
+            finding.description,
+            finding.evidence or "",
         )
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()

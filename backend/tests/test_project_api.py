@@ -86,7 +86,11 @@ def test_scan_request_persists_transparent_queued_state(tmp_path, monkeypatch) -
 
     assert response.status_code == 202
     assert response.json()["status"] == "queued"
-    assert response.json()["coverage"] == {"analysis_engine": "starting"}
+    coverage = response.json()["coverage"]
+    assert coverage["analysis_engine"] == "starting"
+    assert coverage["detail_available"] is False
+    assert coverage["overall_status"] == "unknown"
+    assert coverage["categories"]["security"]["status"] == "unknown"
     assert response.json()["warnings"] == []
     assert memory.added is not None
 

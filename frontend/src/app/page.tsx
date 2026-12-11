@@ -7,7 +7,11 @@ import { Activity, ArrowDownToLine, ArrowUpFromLine, Clock3, FolderGit2, ScanSea
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 type Project = { id: string; name: string; source_type: "zip" | "github"; source_reference: string; source_revision: string | null; language: string; detected_frameworks: string[]; source_available: boolean; created_at: string };
-type Scan = { id: string; project_id: string; status: string; analyzer_version?: string | null; tool_versions?: Record<string, string>; coverage?: Record<string, unknown>; warnings?: string[]; error_summary?: string | null; created_at: string; started_at?: string | null; completed_at?: string | null };
+type CoverageStatus = "completed" | "partial" | "failed" | "skipped" | "not_applicable" | "unknown";
+type CoverageCheck = { id: string; name: string; categories: string[]; status: Exclude<CoverageStatus, "partial" | "unknown">; explanation: string };
+type CategoryCoverage = { status: CoverageStatus; findings?: number | null; checks: string[] };
+type ScanCoverage = { detail_available: boolean; overall_status: CoverageStatus; categories: Record<string, CategoryCoverage>; checks: CoverageCheck[]; limitations?: string[] };
+type Scan = { id: string; project_id: string; status: string; analyzer_version?: string | null; tool_versions?: Record<string, string>; coverage?: ScanCoverage; warnings?: string[]; error_summary?: string | null; created_at: string; started_at?: string | null; completed_at?: string | null };
 type Finding = { id: string; category: string; rule_id: string; title: string; severity: string; confidence: string; classification: string; description: string; remediation: string; file_path: string | null; start_line: number | null; end_line: number | null; evidence: string | null; source_tool: string };
 type Summary = { projects_total: number; scans_in_progress: number; scans_completed: number };
 type ApiError = { error?: { message?: string } };
@@ -30,6 +34,35 @@ function date(value?: string | null) {
 
 function Status({ value }: { value: string }) {
   return <span className={`badge ${value}`}>{value.replaceAll("_", " ")}</span>;
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  code_quality: "Code quality",
+  security: "Security",
+  prompt_injection: "Prompt injection risks",
+  agent_safety: "Agent architecture and tool safety",
+  evaluation_testing: "Evaluation and testing",
+};
+
+function CoverageDetails({ scan }: { scan: Scan }) {
+  const coverage = scan.coverage;
+  return <section aria-labelledby="coverage-title">
+    <div className="panel-head" style={{ marginTop: 22 }}>
+      <div><h3 id="coverage-title">Analysis coverage</h3><p className="subtle">Coverage describes analyzer checks; scan status above describes the scan lifecycle.</p></div>
+      <Status value={coverage?.overall_status ?? "unknown"} />
+    </div>
+    {!coverage?.detail_available ? <p className="empty">Detailed per-check coverage is unavailable for this scan. Its category coverage is unknown.</p> : <div className="coverage-list">
+      {Object.entries(CATEGORY_LABELS).map(([categoryId, label]) => {
+        const summary = coverage.categories[categoryId] ?? { status: "unknown" as const, checks: [] };
+        const checks = summary.checks.map((checkId) => coverage.checks.find((check) => check.id === checkId)).filter((check): check is CoverageCheck => Boolean(check));
+        return <div className="coverage-category" key={categoryId}>
+          <div className="coverage-category-head"><strong>{label}</strong><Status value={summary.status} /></div>
+          {summary.findings !== undefined && summary.findings !== null && <p className="row-meta">{summary.findings} finding{summary.findings === 1 ? "" : "s"}</p>}
+          {checks.length > 0 && <ul className="coverage-checks">{checks.map((check) => <li key={check.id}><Status value={check.status} /> <strong>{check.name}:</strong> {check.explanation}</li>)}</ul>}
+        </div>;
+      })}
+    </div>}
+  </section>;
 }
 
 export default function Home() {
@@ -65,9 +98,11 @@ export default function Home() {
       setSelectedProject((current) =>
         current ? projectPage.items.find((project) => project.id === current.id) ?? current : current,
       );
-      setSelectedScan((current) =>
-        current ? scanRows.find((scan) => scan.id === current.id) ?? current : current,
-      );
+      setSelectedScan((current) => {
+        if (!current) return current;
+        const refreshed = scanRows.find((scan) => scan.id === current.id);
+        return refreshed ? { ...refreshed, coverage: current.coverage ?? refreshed.coverage } : current;
+      });
       setError("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load HalluciNot data.");
@@ -83,6 +118,22 @@ export default function Home() {
     const timer = window.setInterval(() => { void refresh(); }, 4000);
     return () => window.clearInterval(timer);
   }, [scans, refresh]);
+  useEffect(() => {
+    if (!selectedScanId) return;
+    const controller = new AbortController();
+    let active = true;
+    void api<Scan>(`/api/v1/scans/${selectedScanId}`, { signal: controller.signal })
+      .then((detail) => {
+        if (active) setSelectedScan((current) => current?.id === detail.id ? detail : current);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not load scan details.");
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [selectedScanId, selectedScanStatus]);
   useEffect(() => {
     if (
       !selectedScanId ||
@@ -224,7 +275,7 @@ export default function Home() {
             <div className="panel-head"><div><h2 id="scan-detail-title">Scan details</h2><p className="subtle">{projectNames.get(selectedScan.project_id) ?? "Project"} · {date(selectedScan.created_at)}</p></div><div className="row-actions"><Status value={selectedScan.status} />{["completed", "completed_with_warnings"].includes(selectedScan.status) && <a className="button secondary small" href={`${API}/api/v1/scans/${selectedScan.id}/report.pdf`}><ArrowDownToLine size={15} /> PDF report</a>}</div></div>
             {selectedScan.error_summary && <div className="notice error">{selectedScan.error_summary}</div>}
             {selectedScan.warnings?.map((warning) => <div className="notice" key={warning}>{warning}</div>)}
-            {selectedScan.coverage && <pre className="code">Coverage: {JSON.stringify(selectedScan.coverage, null, 2)}</pre>}
+            <CoverageDetails scan={selectedScan} />
             <div className="panel-head" style={{ marginTop: 24 }}><div><h3>Findings ({findings.length})</h3><p className="subtle">Each item is evidence of a pattern or review concern, not a runtime exploitability verdict.</p></div><ScanSearch size={18} aria-hidden="true" /></div>
             <div className="row-actions" style={{ justifyContent: "flex-start", marginBottom: 12 }}>
               <label className="field" style={{ minWidth: 190, margin: 0 }}>Category

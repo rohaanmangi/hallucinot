@@ -33,26 +33,48 @@ class SourceInventory:
 def inventory_project(source_root: Path, settings: Settings) -> SourceInventory:
     source_root = source_root.resolve(strict=True)
     candidates: list[Path] = []
+    warnings: list[str] = []
+    python_file_count = 0
+    skipped_symlinks = 0
+    skipped_symlink_directories = 0
+    oversized_files = 0
     for current, directory_names, file_names in os.walk(source_root, followlinks=False):
-        directory_names[:] = sorted(
-            name
-            for name in directory_names
-            if name.casefold() not in IGNORED_PARTS and not (Path(current) / name).is_symlink()
-        )
+        retained_directories = []
+        for name in directory_names:
+            if name.casefold() in IGNORED_PARTS:
+                continue
+            if (Path(current) / name).is_symlink():
+                skipped_symlink_directories += 1
+                continue
+            retained_directories.append(name)
+        directory_names[:] = sorted(retained_directories)
         for filename in sorted(file_names):
             path = Path(current) / filename
-            if path.suffix.casefold() != ".py" or path.is_symlink():
+            if path.suffix.casefold() != ".py":
                 continue
+            if path.is_symlink():
+                skipped_symlinks += 1
+                continue
+            python_file_count += 1
             try:
                 path.resolve(strict=True).relative_to(source_root)
-                if path.stat().st_size <= settings.archive_max_file_bytes:
-                    candidates.append(path)
+                if path.stat().st_size > settings.archive_max_file_bytes:
+                    oversized_files += 1
+                    continue
+                candidates.append(path)
             except (OSError, ValueError):
+                warnings.append("Some Python files could not be inspected and were skipped.")
                 continue
 
-    warnings: list[str] = []
-    python_file_count = len(candidates)
-    if python_file_count > settings.max_scan_python_files:
+    if skipped_symlinks:
+        warnings.append("Symlinked Python files were skipped for safety.")
+    if skipped_symlink_directories:
+        warnings.append("Symlinked directories were skipped for safety.")
+    if oversized_files:
+        warnings.append(
+            f"{oversized_files} Python file(s) exceeded the per-file size limit and were skipped."
+        )
+    if len(candidates) > settings.max_scan_python_files:
         candidates = candidates[: settings.max_scan_python_files]
         warnings.append(
             f"Only the first {settings.max_scan_python_files} Python files were analyzed; "

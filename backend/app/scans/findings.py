@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analysis.redaction import redact_sensitive_text
 from app.core.database import get_session
 from app.db.models.finding import Finding
 from app.db.models.scan import Scan
@@ -18,18 +19,18 @@ def finding_out(finding: Finding) -> dict[str, object]:
         "id": finding.id,
         "scan_id": finding.scan_id,
         "category": finding.category,
-        "rule_id": finding.rule_id,
-        "title": finding.title,
+        "rule_id": redact_sensitive_text(finding.rule_id),
+        "title": redact_sensitive_text(finding.title),
         "severity": finding.severity,
         "confidence": finding.confidence,
         "classification": finding.classification,
-        "description": finding.description,
-        "remediation": finding.remediation,
-        "file_path": finding.file_path,
+        "description": redact_sensitive_text(finding.description),
+        "remediation": redact_sensitive_text(finding.remediation),
+        "file_path": redact_sensitive_text(finding.file_path) if finding.file_path else None,
         "start_line": finding.start_line,
         "end_line": finding.end_line,
-        "evidence": finding.evidence,
-        "source_tool": finding.source_tool,
+        "evidence": redact_sensitive_text(finding.evidence) if finding.evidence else None,
+        "source_tool": redact_sensitive_text(finding.source_tool),
     }
 
 

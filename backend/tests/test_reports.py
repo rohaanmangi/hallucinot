@@ -1,3 +1,6 @@
+import base64
+import re
+import zlib
 from uuid import uuid4
 
 from app.db.models.finding import Finding
@@ -63,6 +66,190 @@ def test_finding_response_contains_remediation_and_relative_location() -> None:
     assert output["start_line"] == 12
     assert output["remediation"] == "Separate data from instructions."
     assert output["classification"] == "potential_risk"
+
+
+def test_api_serialization_redacts_historical_finding_text() -> None:
+    secret = "synthetic-api-credential-value-123456"
+    finding = Finding(
+        id=uuid4(),
+        scan_id=uuid4(),
+        category="security",
+        rule_id=f"rule-{secret}",
+        title=f"Found {secret}",
+        severity="high",
+        confidence="high",
+        classification="detected_pattern",
+        description=f"Credential: {secret}",
+        remediation=f"Rotate {secret}",
+        file_path=f"src/{secret}.py",
+        start_line=4,
+        end_line=4,
+        evidence=f'api_key = "{secret}"',
+        source_tool=f"tool-{secret}",
+    )
+
+    output = finding_out(finding)
+    external_text = " ".join(str(value) for value in output.values())
+
+    assert secret not in external_text
+    assert "[redacted credential]" in external_text
+
+
+def test_pdf_report_redacts_credentials_from_legacy_findings() -> None:
+    secrets = [
+        "synthetic-pdf-secret-value-123456",
+        "syntheticBearerToken0123456789",
+        "github_pat_abcdefghijklmnopqrstuvwxyz0123456789",
+        "db-password-synthetic-123456",
+    ]
+    scan = Scan(
+        id=uuid4(),
+        project_id=uuid4(),
+        status="completed",
+        warnings=[f"Authorization: Bearer {secrets[1]}"],
+        tool_versions={"test": secrets[2]},
+    )
+    finding = Finding(
+        id=uuid4(),
+        scan_id=scan.id,
+        category="security",
+        rule_id=f"rule-{secrets[0]}",
+        title=f"Credential {secrets[0]}",
+        severity="high",
+        confidence="high",
+        classification="detected_pattern",
+        description=f"Found {secrets[1]} and {secrets[2]}.",
+        remediation=f"Rotate database credential postgresql://demo:{secrets[3]}@db.invalid/app",
+        file_path="agent.py",
+        start_line=3,
+        end_line=3,
+        evidence=f'api_key = "{secrets[0]}"',
+        source_tool="fixture",
+    )
+
+    report = render_report(f"project {secrets[0]}", scan, [finding])
+    streams = re.findall(rb"stream\r?\n(.*?)endstream", report, flags=re.DOTALL)
+    decoded_streams = []
+    for stream in streams:
+        stream = stream.strip()
+        if stream.endswith(b"~>"):
+            stream = stream[:-2]
+        try:
+            decoded_streams.append(zlib.decompress(base64.a85decode(stream)))
+        except zlib.error:
+            decoded_streams.append(stream)
+    report_content = report + b"\n".join(decoded_streams)
+
+    assert report.startswith(b"%PDF-")
+    assert all(secret.encode() not in report_content for secret in secrets)
+    assert b"[redacted credential]" in report_content
+
+
+def test_pdf_report_explains_detailed_and_unavailable_coverage() -> None:
+    coverage = {
+        "schema_version": 1,
+        "detail_available": True,
+        "overall_status": "partial",
+        "categories": {
+            category: {"status": status, "findings": 0, "checks": check_ids}
+            for category, status, check_ids in (
+                ("code_quality", "completed", ["ruff"]),
+                ("security", "partial", ["bandit", "pip_audit"]),
+                ("prompt_injection", "completed", ["python_ast"]),
+                ("agent_safety", "not_applicable", ["framework_rules"]),
+                ("evaluation_testing", "completed", ["test_discovery"]),
+            )
+        },
+        "checks": [
+            {
+                "id": "ruff",
+                "name": "Ruff",
+                "categories": ["code_quality"],
+                "status": "completed",
+                "explanation": "Ruff completed successfully.",
+            },
+            {
+                "id": "bandit",
+                "name": "Bandit",
+                "categories": ["security"],
+                "status": "completed",
+                "explanation": "Bandit completed successfully.",
+            },
+            {
+                "id": "pip_audit",
+                "name": "Dependency vulnerability audit",
+                "categories": ["security"],
+                "status": "skipped",
+                "explanation": "No pinned public dependency set was found.",
+            },
+            {
+                "id": "python_ast",
+                "name": "Python AST rules",
+                "categories": ["prompt_injection"],
+                "status": "completed",
+                "explanation": "AST rules completed.",
+            },
+            {
+                "id": "framework_rules",
+                "name": "Framework-specific rules",
+                "categories": ["agent_safety"],
+                "status": "not_applicable",
+                "explanation": "No supported AI framework was detected.",
+            },
+            {
+                "id": "test_discovery",
+                "name": "Test discovery",
+                "categories": ["evaluation_testing"],
+                "status": "completed",
+                "explanation": "Test discovery completed.",
+            },
+        ],
+        "files": {"python_analyzed": 2},
+        "dependencies_audited": 0,
+        "tools": {},
+        "limitations": ["Static analysis does not prove runtime security."],
+    }
+    scan = Scan(
+        id=uuid4(),
+        project_id=uuid4(),
+        status="completed",
+        coverage=coverage,
+    )
+    report = render_report("Coverage demo", scan, [])
+    streams = re.findall(rb"stream\r?\n(.*?)endstream", report, flags=re.DOTALL)
+    decoded_streams = []
+    for stream in streams:
+        stream = stream.strip()
+        if stream.endswith(b"~>"):
+            stream = stream[:-2]
+        try:
+            decoded_streams.append(zlib.decompress(base64.a85decode(stream)))
+        except zlib.error:
+            decoded_streams.append(stream)
+    content = b"\n".join(decoded_streams).decode("latin1")
+
+    assert "Analysis coverage status: partial" in content
+    assert "Scan lifecycle status: completed" in content
+    assert "Security: partial" in content
+    assert "Dependency vulnerability audit" in content
+    assert "No pinned public dependency set was found." in content
+    assert "Framework-specific rules" in content
+    assert "not applicable" in content
+
+    legacy_scan = Scan(
+        id=uuid4(),
+        project_id=uuid4(),
+        status="completed",
+        coverage={"categories": {"security": {"status": "complete"}}},
+    )
+    legacy_report = render_report("Old scan", legacy_scan, [])
+    legacy_stream = re.findall(rb"stream\r?\n(.*?)endstream", legacy_report, flags=re.DOTALL)[0]
+    legacy_stream = legacy_stream.strip()
+    if legacy_stream.endswith(b"~>"):
+        legacy_stream = legacy_stream[:-2]
+    legacy_text = zlib.decompress(base64.a85decode(legacy_stream)).decode("latin1")
+    assert "Detailed per-check coverage is unavailable" in legacy_text
+    assert "category coverage is unknown" in legacy_text
 
 
 async def test_report_route_returns_pdf_attachment_and_rejects_running_scan() -> None:
