@@ -1,5 +1,6 @@
 import io
 import stat
+import urllib.error
 import zipfile
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -16,6 +17,7 @@ from app.projects.importers import (
     ImportRejected,
     _assert_public_github_host,
     _safe_archive_path,
+    download_public_github_project,
     extract_python_project,
     remove_project_source,
     stage_project_archive,
@@ -197,6 +199,61 @@ def test_github_dns_check_rejects_private_addresses(monkeypatch) -> None:
     )
     with pytest.raises(ImportRejected, match="non-public"):
         _assert_public_github_host("api.github.com")
+
+
+@pytest.mark.parametrize(
+    ("status_code", "headers", "message"),
+    [
+        (404, {}, "not found or is not publicly accessible"),
+        (403, {"X-RateLimit-Remaining": "0"}, "rate limit was reached"),
+        (429, {}, "rate limit was reached"),
+        (503, {}, "temporarily unavailable"),
+    ],
+)
+def test_github_import_reports_actionable_http_errors(
+    monkeypatch, settings, status_code: int, headers: dict, message: str
+) -> None:
+    import app.projects.importers as importers
+
+    class FailedOpener:
+        def open(self, request, timeout):
+            raise urllib.error.HTTPError(
+                request.full_url, status_code, "synthetic response", headers, None
+            )
+
+    monkeypatch.setattr(importers, "_assert_public_github_host", lambda _host: None)
+    monkeypatch.setattr(importers.urllib.request, "build_opener", lambda *args: FailedOpener())
+
+    with pytest.raises(ImportRejected, match=message):
+        download_public_github_project("https://github.com/example/project", settings)
+
+
+def test_github_import_reports_timeout_without_network_details(monkeypatch, settings) -> None:
+    import app.projects.importers as importers
+
+    class TimedOutOpener:
+        def open(self, request, timeout):
+            raise urllib.error.URLError(TimeoutError("synthetic timeout"))
+
+    monkeypatch.setattr(importers, "_assert_public_github_host", lambda _host: None)
+    monkeypatch.setattr(importers.urllib.request, "build_opener", lambda *args: TimedOutOpener())
+
+    with pytest.raises(ImportRejected, match="took too long to respond"):
+        download_public_github_project("https://github.com/example/project", settings)
+
+
+def test_github_import_handles_http_errors_without_headers(monkeypatch, settings) -> None:
+    import app.projects.importers as importers
+
+    class FailedOpener:
+        def open(self, request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 503, "synthetic response", None, None)
+
+    monkeypatch.setattr(importers, "_assert_public_github_host", lambda _host: None)
+    monkeypatch.setattr(importers.urllib.request, "build_opener", lambda *args: FailedOpener())
+
+    with pytest.raises(ImportRejected, match="temporarily unavailable"):
+        download_public_github_project("https://github.com/example/project", settings)
 
 
 @pytest.mark.parametrize(

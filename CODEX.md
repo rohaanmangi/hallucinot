@@ -1,33 +1,51 @@
 # Codex Instructions
 
-## Product
+This file is the single authoritative implementation guide for Codex work in HalluciNot. Read it before changing code.
 
-HalluciNot is being extended from a Python AI-agent source auditor into a multi-agent security review application. The existing static analyzer remains the source of deterministic findings. LangGraph agents may route, retrieve, summarize, and explain those findings; they must not invent vulnerabilities or evidence. Product-plan acceptance status lives in `docs/REQUIREMENTS_TRACEABILITY.md`.
+## Product and trust boundaries
 
-## Current stack and planned additions
+HalluciNot statically audits Python projects. The deterministic analyzer owns findings; the optional LangGraph reviewer may route, retrieve, summarize, and explain persisted findings, but may not invent findings, evidence, paths, line numbers, severities, or remediation.
 
-- Frontend: Next.js, TypeScript, Tailwind CSS, React; keep the existing visual identity.
+Never execute, import, build, install, or test submitted source. Never send raw source, credentials, or unredacted evidence to a model. Keep finding retrieval scoped to the selected scan. Do not expose raw exception text or secrets in API errors or logs.
+
+## Stack and architecture
+
+- Frontend: Next.js 16, React 19, TypeScript, Tailwind CSS.
 - Backend: Python 3.11, FastAPI, Pydantic, SQLAlchemy, PostgreSQL, Alembic, uv.
-- Analyzer: Python AST, Bandit, Semgrep, Ruff, pip-audit, deterministic rules, static test discovery.
+- Analysis: Python AST, Bandit, Semgrep, Ruff, pip-audit, deterministic custom rules, static test discovery.
 - Reports: ReportLab.
-- Planned agent runtime: LangGraph with a shared OpenAI-compatible chat model adapter. LangGraph, its model integration, and PostgreSQL checkpoint APIs are not yet installed; verify compatible APIs and driver requirements before selecting exact versions.
-- Planned conversation persistence: PostgreSQL-backed LangGraph checkpointer. Use additive schema setup only; preserve the current migration lineage and all existing data.
+- Review: LangGraph, the OpenAI-compatible LangChain adapter, and official PostgreSQL checkpoint saver.
+- Database: existing projects/scans/findings schema and migration lineage; saver-owned checkpoint tables use its supported setup.
 
-## Implementation rules
+The Supervisor conditionally routes to three genuine specialist subgraphs: Security Analysis, AI Agent Risk, and Code Quality and Evaluation. Each has an independent prompt and dedicated retrieval tool. Each selected specialist retrieves once then makes one model explanation call. Keep the Supervisor route, actual tool execution, status, and finding references honest. Provider retries are bounded to one per request. A failed specialist stays failed; preserve other results and report incomplete.
 
-- Follow `docs/IMPLEMENTATION_PHASES.md`; update the traceability table only after verification.
-- Inspect existing code, API contracts, tests, database schema, migration dependencies, branch, and worktree before editing.
-- Preserve all existing work. Stage only files belonging to the active phase. Never force-push or rewrite history.
-- Keep the design synchronous and beginner-friendly where practical. No worker queue, microservices, MCP, or unrelated infrastructure.
-- Keep Supervisor routing conditional and visible. Each of the three specialist nodes must have distinct instructions and tool bindings. Full audits route to all specialists; narrow questions route only to relevant specialists.
-- Keep analyzer execution deterministic and separate from LLM interpretation. Agents receive redacted persisted findings and coverage. A model outage must not erase or alter scan results.
-- Never import, execute, test, build, or install a submitted project or its dependencies.
-- Never send raw source, credentials, private keys, or unredacted tool output to a model. Send only bounded, redacted findings and scan metadata. Treat model output as explanation, not a new finding.
-- Use environment variables for provider URL, model name, API key, and request timeout. Never hardcode, print, stage, or commit credentials. Do not read or overwrite `.env`; `.env.example` contains placeholders only.
-- Keep ZIP/GitHub import protections, secret redaction, scan coverage semantics, safe report escaping, and source retention behavior.
-- Preserve PostgreSQL records, Docker volumes, recovery backups, and every Alembic revision. Never use `docker compose down -v`, reset the database, or downgrade migrations.
-- Run the relevant backend tests, Ruff checks, frontend lint/typecheck/build, and migration checks for changed behavior. Report checks truthfully.
+## Change rules
 
-## Existing worktree note
+- Inspect Git branch, status, complete relevant diff, tests, model/schema/migration dependencies, and runtime paths before edits.
+- Preserve all existing uncommitted work. Never use destructive Git commands, rewrite history, or silently revert user changes.
+- Do not read or modify .env. Never stage credentials, local data, reports, caches, or generated output.
+- Never reset databases or volumes, delete project records, rewrite Alembic revisions, or run docker compose down -v.
+- Add migrations only when genuinely necessary; keep them additive and preserve all ancestors.
+- Avoid dependencies and abstractions unless the current implementation requires them.
+- Keep GitHub import bounded, public-only, SSRF-safe, and archive traversal/symlink-safe.
+- Keep API filters validated, scan-scoped, paginated, and non-mutating.
+- Treat coverage as actual check completion, distinct from scan lifecycle.
+- Keep themes SSR/client consistent and accessible; do not hide hydration errors.
+- Update README or the relevant one of the six focused technical/product docs when behavior changes. Keep internal links valid.
 
-At the start of the multi-agent transition, Stage 2A/2B analyzer changes are present uncommitted. Preserve them. Do not include them in the Phase 0 documentation commit. Review and integrate them in a later focused analyzer phase after Phase 0.
+## Verification
+
+Run relevant checks using repository scripts. For a release, run backend pytest, Ruff format/check, uv lock --check, frontend lint/typecheck/build, and git diff --check. Use only a separate disposable database for destructive/integration tests. Verify database status read-only unless a migration is specifically authorized and backed up.
+
+Do not claim live provider, browser, database restart, or deployment verification unless it actually succeeded. Current public deployment is not configured; the unauthenticated API must not be exposed publicly until an access-control boundary is established.
+
+## Documentation map
+
+- README.md: onboarding, local setup, user workflow, limitations, and deployment status.
+- docs/PRODUCT_REQUIREMENTS.md: product scope and user journeys.
+- docs/TECHNICAL_REQUIREMENTS.md: runtime, security, reliability, and acceptance requirements.
+- docs/UI_UX_BRIEF.md: interface behavior and accessibility.
+- docs/BACKEND_SCHEMA.md: actual persistence and API.
+- docs/HIGH_LEVEL_DESIGN.md: system components and top-level flows.
+- docs/LOW_LEVEL_DESIGN.md: modules and graph/request details.
+- CHANGELOG.md: concise verified milestones.

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -31,7 +32,7 @@ SessionDep = Annotated[AsyncSession, Depends(get_session)]
 ArchiveFile = Annotated[UploadFile, File(...)]
 
 
-def _project_out(project: Project) -> ProjectOut:
+def _project_out(project: Project, settings: Settings) -> ProjectOut:
     return ProjectOut(
         id=project.id,
         name=project.name,
@@ -40,7 +41,7 @@ def _project_out(project: Project) -> ProjectOut:
         source_revision=project.source_revision,
         language=project.language,
         detected_frameworks=project.detected_frameworks,
-        source_available=project.storage_key is not None,
+        source_available=project_source_directory(settings, project.storage_key) is not None,
         created_at=project.created_at,
         updated_at=project.updated_at,
     )
@@ -97,16 +98,35 @@ async def _save_project(
     session.add(project)
     try:
         await session.commit()
+    except Exception:
+        with suppress(Exception):
+            await session.rollback()
+        await asyncio.to_thread(remove_project_source, settings, imported.storage_key)
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "The repository was downloaded but could not be saved. "
+                "Check database availability and try again."
+            ),
+        ) from None
+    try:
         await session.refresh(project)
     except Exception:
-        await session.rollback()
-        await asyncio.to_thread(remove_project_source, settings, imported.storage_key)
-        raise
+        with suppress(Exception):
+            await session.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "The repository was saved, but HalluciNot could not confirm the import response. "
+                "Refresh the project list before trying again."
+            ),
+        ) from None
     return project
 
 
 @router.get("", response_model=ProjectPage)
 async def list_projects(
+    request: Request,
     session: SessionDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     cursor: Annotated[str | None, Query()] = None,
@@ -122,7 +142,10 @@ async def list_projects(
     has_more = len(projects) > limit
     items = projects[:limit]
     next_cursor = _encode_cursor(items[-1].created_at, items[-1].id) if has_more and items else None
-    return ProjectPage(items=[_project_out(project) for project in items], next_cursor=next_cursor)
+    return ProjectPage(
+        items=[_project_out(project, request.app.state.settings) for project in items],
+        next_cursor=next_cursor,
+    )
 
 
 @router.post("/import/zip", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
@@ -148,7 +171,7 @@ async def import_zip(
         None,
         name,
     )
-    return _project_out(project)
+    return _project_out(project, settings)
 
 
 @router.post("/import/github", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
@@ -174,18 +197,19 @@ async def import_github(
         commit,
         data.name or inferred_name,
     )
-    return _project_out(project)
+    return _project_out(project, settings)
 
 
 @router.get("/{project_id}", response_model=ProjectOut)
 async def get_project(
     project_id: UUID,
+    request: Request,
     session: SessionDep,
 ) -> ProjectOut:
     project = await session.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project was not found.")
-    return _project_out(project)
+    return _project_out(project, request.app.state.settings)
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)

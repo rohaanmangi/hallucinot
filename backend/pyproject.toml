@@ -16,6 +16,9 @@ dependencies = [
     "sqlalchemy[asyncio]",
     "uvicorn[standard]",
     "semgrep",
+    "langgraph>=1.0,<2",
+    "langchain-openai>=1.0,<2",
+    "langgraph-checkpoint-postgres>=3.2,<4",
 ]
 
 [dependency-groups]

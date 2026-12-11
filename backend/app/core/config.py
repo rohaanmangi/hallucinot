@@ -38,6 +38,11 @@ class Settings(BaseSettings):
         default=4 * 1024 * 1024, ge=64 * 1024, le=16 * 1024 * 1024
     )
     max_queued_scans: int = Field(default=20, ge=1, le=100)
+    llm_base_url: str | None = None
+    llm_model: str | None = None
+    llm_api_key: SecretStr | None = None
+    llm_timeout_seconds: int = Field(default=30, ge=5, le=120)
+    llm_max_output_tokens: int = Field(default=1200, ge=128, le=4096)
 
     @property
     def cors_origin_list(self) -> list[str]:

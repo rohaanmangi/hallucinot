@@ -3,6 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.agent.router import router as agent_router
 from app.core.config import get_settings
 from app.core.lifespan import lifespan
 from app.core.middleware import RequestBodyLimitMiddleware
@@ -33,6 +34,7 @@ def create_app() -> FastAPI:
     application.include_router(scans_router)
     application.include_router(findings_router)
     application.include_router(reports_router)
+    application.include_router(agent_router)
 
     @application.exception_handler(HTTPException)
     async def api_error_response(request: Request, error: HTTPException) -> JSONResponse:

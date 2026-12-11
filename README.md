@@ -1,110 +1,156 @@
 # HalluciNot
 
-HalluciNot is a Python AI-agent security auditor being extended with a LangGraph Supervisor and three specialized review agents. The existing application already imports Python projects, runs bounded static analysis, stores findings and scan history in PostgreSQL, and generates PDF reports. The multi-agent chat is planned; it is not implemented yet.
+HalluciNot statically reviews Python projects, including AI-agent applications. It helps developers and students find risky code patterns, understand their impact, and decide what to address first. Imported code is read as data; HalluciNot never runs, imports, installs, builds, or tests a submitted project.
 
-The analyzer remains the authority for deterministic findings. The agents will explain redacted findings and coverage, coordinate follow-up questions, and clearly describe missing or incomplete checks. They will not execute submitted code or create unsupported vulnerability claims.
+The deterministic analyzer is the source of findings. An optional LangGraph Supervisor routes questions to three specialists that retrieve and explain saved findings. The reviewers do not create vulnerabilities or replace analyzer results.
 
-## Existing capabilities
+## Features
 
-- Import a ZIP or public GitHub repository.
-- Run static Python checks with AST rules, Bandit, Semgrep, Ruff, pip-audit where supported, and test discovery.
-- Review findings, source evidence, severity, confidence, classification, remediation, and per-check coverage.
-- Review project and scan history and download PDF reports.
-- Recognize LangGraph, CrewAI, and AutoGen as target frameworks; framework detection is optional.
-
-## Planned multi-agent features
-
-- A conditional LangGraph Supervisor.
-- Security Analysis, AI Agent Risk, and Code Quality and Evaluation specialists with separate tool bindings.
-- A FastAPI chat endpoint and a minimal chat screen that shows real node/tool activity.
-- PostgreSQL-backed conversation checkpointing and follow-up continuity.
-- Configurable OpenAI-compatible model settings. A configured provider is required for chat; existing static scans remain useful without model credentials.
-
-See [Project Plan](docs/PROJECT_PLAN.md), [Implementation Phases](docs/IMPLEMENTATION_PHASES.md), and [Requirements Traceability](docs/REQUIREMENTS_TRACEABILITY.md) for the staged scope and current completion status.
+- Import a public GitHub repository and start a persisted scan.
+- Analyze Python code for code quality, security, AI-agent safety, and reliability/testing concerns.
+- View actual category and severity totals, coverage, filtered/paginated findings, evidence, and remediation.
+- Download a PDF report and revisit scan history.
+- Ask optional scan-specific reviewer questions with visible routing, tools, partial status, and persistent conversation threads.
+- Use the responsive interface in light or dark mode.
 
 ## Technology
 
-- **Frontend:** Next.js, React, TypeScript, Tailwind CSS.
-- **Backend:** Python 3.11, FastAPI, Pydantic, SQLAlchemy, PostgreSQL, Alembic, uv.
-- **Analysis:** Python AST, Bandit, Semgrep, Ruff, pip-audit, deterministic rules, static test discovery.
-- **Reports:** ReportLab.
-- **Planned agent runtime:** LangGraph and an OpenAI-compatible chat model adapter. These dependencies are not installed in the current backend yet; the exact versions will be selected and locked in Phase 1 after API and driver compatibility checks.
+- Frontend: Next.js 16, React 19, TypeScript, Tailwind CSS, Lucide.
+- Backend: Python 3.11, FastAPI, Pydantic, SQLAlchemy, Alembic, PostgreSQL, uv.
+- Analysis: Python AST, Bandit, Semgrep, Ruff, pip-audit, deterministic rules and test discovery.
+- Review and reports: LangGraph, OpenAI-compatible chat API, official PostgreSQL checkpoint saver, ReportLab.
 
-## Repository layout
+## Architecture
 
-```text
-backend/app/       FastAPI, projects, scans, analyzer, database, reports
-backend/alembic/   Existing additive database migration history
-backend/tests/     Backend tests and inert analyzer fixtures
-frontend/src/app/  Next.js application
-examples/          Source-only demonstration projects
-docs/              Product plan, phase plan, architecture, traceability, analyzer notes
+```mermaid
+flowchart LR
+  U[User] --> FE[Next.js web app]
+  FE --> API[FastAPI]
+  GH[Public GitHub] -->|bounded archive download| API
+  API --> DB[(PostgreSQL)]
+  API --> SCAN[Static scan service]
+  SCAN --> TOOLS[AST · Bandit · Semgrep · Ruff · pip-audit]
+  TOOLS --> DB
+  API --> LG[LangGraph Supervisor]
+  LG --> SEC[Security Analysis]
+  LG --> AIR[AI Agent Risk]
+  LG --> QUAL[Code Quality and Evaluation]
+  SEC --> DB
+  AIR --> DB
+  QUAL --> DB
+  LG --> LLM[Configured model provider]
+  LG --> CP[(PostgreSQL checkpoints)]
+  API --> PDF[ReportLab PDF]
 ```
 
 ## Prerequisites
 
-- Python 3.11 and [uv](https://docs.astral.sh/uv/).
-- Node.js 20.9 or newer and npm.
-- Docker Desktop with Docker Compose for the existing PostgreSQL service.
+- Windows, macOS, or Linux.
+- Python 3.11, [uv](https://docs.astral.sh/uv/), Node.js 20.9+, and npm.
+- Docker Desktop with Docker Compose (or a compatible local PostgreSQL instance).
 
-## Existing application setup
+## Local setup
 
-In PowerShell, create the local environment file only if it does not already exist. Never overwrite an existing `.env`:
+From the repository root, in PowerShell:
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-```
-
-Start PostgreSQL using the existing Compose service and persistent volume:
-
-```powershell
-docker compose up -d postgres
-Set-Location backend
-uv sync
+docker compose up -d --wait postgres
+Push-Location backend
+uv sync --locked
 uv run alembic upgrade head
-Set-Location ..
-Set-Location frontend
+Pop-Location
+Push-Location frontend
 npm ci
-Set-Location ..
+Pop-Location
 npm run dev
 ```
 
-Open <http://localhost:3000>. The API is available at <http://127.0.0.1:8000>. Keep the unauthenticated development application on localhost. Never use `docker compose down -v` or reset the database.
+Open `http://localhost:3000`. The root development launcher starts the API at `http://127.0.0.1:8000`, uses the existing Compose PostgreSQL service, and stops only services it started. Do not replace an existing `.env` or run `docker compose down -v`.
 
-The current `.env.example` documents PostgreSQL, CORS, import, analyzer, and local development settings. Planned model settings will be added there with placeholders before the chat feature is implemented. Provider API keys must be supplied locally and must never be committed.
-
-## Current usage
-
-1. Import a Python project from ZIP or enter a public GitHub URL.
-2. Start a scan from the imported project.
-3. Review scan status, findings, coverage, evidence, and remediation.
-4. Download the PDF report.
-
-The analysis runs automatically. HalluciNot analyzes submitted code as data and does not import, execute, build, install dependencies from, or run tests from submitted projects.
-
-## Development checks
-
-Backend, from `backend/`:
+To run services separately after preparing the database and dependencies:
 
 ```powershell
-uv run ruff format --check app tests
-uv run ruff check app tests
-uv run pytest -q
+# Terminal 1, from backend/
+uv run --locked python -m app
+
+# Terminal 2, from frontend/
+$env:BACKEND_URL = "http://127.0.0.1:8000"
+npm run dev
+```
+
+The frontend sends API requests through the Next.js same-origin rewrite. `BACKEND_URL` is used by that rewrite. Backend CORS is configured with `CORS_ORIGINS` for direct development integrations.
+
+## Environment configuration
+
+Copy `.env.example` only when `.env` does not already exist. Configure `DATABASE_URL` to match your PostgreSQL instance and Compose settings. The example values are for local development only; choose a strong database password before any shared deployment.
+
+Important settings (all are read by the backend from `.env` or the process environment):
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL SQLAlchemy connection URL (required). |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT` | Local Compose database settings. |
+| `CORS_ORIGINS` | Allowed browser origins for direct API access. |
+| `PROJECT_STORAGE_ROOT` | Local storage for safely extracted project source. |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Optional OpenAI-compatible reviewer provider. |
+| `LLM_TIMEOUT_SECONDS`, `LLM_MAX_OUTPUT_TOKENS` | Reviewer request bounds. |
+| `BACKEND_URL` | Frontend server-side rewrite destination; root launcher sets it from local settings. |
+
+The static analyzer and PDF reports do not require an LLM key. Never share `.env`, print provider/database credentials, or place secrets in frontend `NEXT_PUBLIC_*` variables.
+
+## Use HalluciNot
+
+1. Paste a public GitHub repository URL and select **Import project**. Private repositories are not supported.
+2. Select **Start scan** for the imported project. HalluciNot inventories and scans source without executing it or installing its dependencies.
+3. Open the result from scan history. Review the actual totals and coverage, filter findings, expand details for evidence and remediation, and download the PDF.
+4. To use reviewers, configure an OpenAI-compatible provider, open the completed scan, and ask a question. A full audit routes to all three specialists; focused questions can route to fewer. Provider failures are shown as incomplete, not hidden.
+
+Sample questions:
+
+- What should I fix first based on this scan?
+- Explain the AI-agent safety findings in everyday language.
+- Which saved findings concern exposed credentials?
+- Summarize the recorded results for a non-technical stakeholder.
+
+## Development and tests
+
+Backend commands, from `backend/`:
+
+```powershell
+uv run --locked pytest -q
+uv run --locked ruff format --check .
+uv run --locked ruff check .
+uv lock --check
 uv run alembic history
 uv run alembic current
 ```
 
-Frontend, from `frontend/`:
+The optional PostgreSQL restart-persistence test requires `HALLUCINOT_TEST_DATABASE_URL` to point to a separate disposable database. Never point it at the application database.
+
+Frontend commands, from `frontend/`:
 
 ```powershell
-npm ci
 npm run lint
 npm run typecheck
 npm run build
 ```
 
-See [Development](docs/DEVELOPMENT.md) for troubleshooting and migration guidance, [Architecture](docs/ARCHITECTURE.md) for current and planned request flows, and [Analysis Engine](docs/ANALYSIS_ENGINE.md) for checks and limitations.
+## Deployment status
 
-## Limitations
+**No public deployment is configured yet.** There are currently no verified frontend or backend deployment URLs. Deployment needs managed PostgreSQL, persistent project-source storage, provider secrets (if reviewer chat is enabled), platform access, and a safe access-control decision. The current API has no user authentication or per-user data ownership; exposing it directly to the public internet would allow unauthenticated project/scan access and resource use. Do not deploy it publicly until the API is protected. See the deployment requirements in [Technical Requirements](docs/TECHNICAL_REQUIREMENTS.md).
 
-Static analysis reports code patterns and potential risks. It cannot prove exploitability or prove that an agent is secure. The planned language model will summarize available findings only; its explanation may be incomplete and must not be treated as an independent security verdict. The MVP has no authentication and should remain local during demonstrations.
+## Security limits
+
+Static analysis can miss issues and can flag safe patterns. Coverage says which checks ran; it does not certify a project as safe or prove exploitability. Dependency advisories are limited to supported pinned manifests and advisory availability. Secret redaction recognizes common formats but is not universal. Reviewer explanations are optional, may be incomplete or inaccurate, and must be checked against the stored finding. The application currently has no authentication and is intended for trusted local use.
+
+## Documentation
+
+- [Product Requirements](docs/PRODUCT_REQUIREMENTS.md)
+- [Technical Requirements](docs/TECHNICAL_REQUIREMENTS.md)
+- [UI/UX Brief](docs/UI_UX_BRIEF.md)
+- [Backend Schema](docs/BACKEND_SCHEMA.md)
+- [High-Level Design](docs/HIGH_LEVEL_DESIGN.md)
+- [Low-Level Design](docs/LOW_LEVEL_DESIGN.md)
+- [Codex implementation guidance](CODEX.md)
+- [Changelog](CHANGELOG.md)

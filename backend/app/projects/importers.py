@@ -262,7 +262,54 @@ def download_public_github_project(url: str, settings: Settings) -> tuple[bytes,
                 return _read_limited(response, limit)
         except ImportRejected:
             raise
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        except urllib.error.HTTPError as error:
+            status_code = error.code
+            headers = error.headers or {}
+            rate_limited = (
+                status_code == 429
+                or headers.get("X-RateLimit-Remaining") == "0"
+                or headers.get("Retry-After") is not None
+            )
+            error.close()
+            if status_code == 404:
+                raise ImportRejected(
+                    "This repository was not found or is not publicly accessible. "
+                    "Check the URL and make sure the repository is public."
+                ) from None
+            if status_code in {401, 403} and not rate_limited:
+                raise ImportRejected(
+                    "GitHub could not access this repository. Confirm that its URL is correct "
+                    "and that it is public."
+                ) from None
+            if status_code in {403, 429}:
+                raise ImportRejected(
+                    "GitHub's unauthenticated API rate limit was reached. "
+                    "Wait a while, then try again."
+                ) from None
+            if status_code in {408, 504}:
+                raise ImportRejected(
+                    "GitHub took too long to respond. Check your connection and try again."
+                ) from None
+            if status_code >= 500:
+                raise ImportRejected(
+                    "GitHub is temporarily unavailable. Try importing the repository again later."
+                ) from None
+            raise ImportRejected(
+                "GitHub rejected the repository request. Check the URL and try again."
+            ) from None
+        except urllib.error.URLError as error:
+            if isinstance(error.reason, (TimeoutError, socket.timeout)):
+                raise ImportRejected(
+                    "GitHub took too long to respond. Check your connection and try again."
+                ) from None
+            raise ImportRejected(
+                "Could not connect to GitHub. Check your connection and try again."
+            ) from None
+        except TimeoutError:
+            raise ImportRejected(
+                "GitHub took too long to respond. Check your connection and try again."
+            ) from None
+        except (OSError, ValueError):
             raise ImportRejected("The public GitHub repository could not be downloaded.") from None
 
     api_root = f"https://api.github.com/repos/{owner}/{repo}"
