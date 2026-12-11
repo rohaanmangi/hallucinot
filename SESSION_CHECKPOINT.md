@@ -3,7 +3,7 @@
 **Updated:** 2026-12-11 (Asia/Karachi)
 **Branch:** `main`
 **Last published baseline:** `c1823a9ceb8ce22621cb33007154393192c895a3` on `origin/main`
-**Implementation:** local, uncommitted changes after the baseline; not pushed.
+**Implementation checkpoint:** `fdd2a0ca96946ef87214d44c9f074ea266f00091` on local `main`; not pushed.
 
 ## Phase status
 
