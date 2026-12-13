@@ -2,6 +2,8 @@
 
 **Don't Trust the Output. Test the Code.**
 
+**Live application:** [hallucinot-t.vercel.app](https://hallucinot-t.vercel.app/)
+
 HalluciNot statically reviews Python repositories for security patterns, AI-agent safety concerns, code quality, reliability, and missing testing or evaluation practices. Deterministic scanner output is authoritative; LangGraph specialists explain saved findings. Submitted code is treated as untrusted data and is never executed, imported, installed, or built.
 
 ## Why this project exists
