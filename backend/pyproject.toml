@@ -1,0 +1,43 @@
+[project]
+name = "hallucinot-backend"
+version = "0.1.0"
+description = "HalluciNot AI Agent Code Auditor and Security Analyzer"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "alembic",
+    "bandit",
+    "fastapi",
+    "pip-audit",
+    "psycopg[binary]",
+    "pydantic-settings",
+    "python-multipart",
+    "reportlab",
+    "ruff",
+    "sqlalchemy[asyncio]",
+    "uvicorn[standard]",
+    "semgrep",
+    "langgraph>=1.0,<2",
+    "langchain-openai>=1.0,<2",
+    "langgraph-checkpoint-postgres>=3.2,<4",
+    "argon2-cffi>=23.1,<26",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest",
+    "pytest-asyncio",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

@@ -1,0 +1,48 @@
+rules:
+  - id: hallucinot.python.dynamic-eval
+    languages: [python]
+    severity: ERROR
+    message: Dynamic evaluation executes source strings and needs strict validation.
+    patterns:
+      - pattern-either:
+          - pattern: eval(...)
+          - pattern: exec(...)
+    metadata:
+      category: security
+      classification: detected_pattern
+
+  - id: hallucinot.python.shell-true
+    languages: [python]
+    severity: WARNING
+    message: A subprocess call enables a shell; validate arguments and avoid shell parsing.
+    patterns:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+    metadata:
+      category: security
+      classification: potential_risk
+
+  - id: hallucinot.python.prompt-fstring
+    languages: [python]
+    severity: WARNING
+    message: Untrusted values appear in a prompt or instruction string; review trust boundaries.
+    patterns:
+      - pattern: $PROMPT = f"...{$VALUE}..."
+      - metavariable-regex:
+          metavariable: $PROMPT
+          regex: (?i).*(prompt|system|instruction).*
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: (?i).*(user|input|query|retriev|tool|message|content).*
+    metadata:
+      category: prompt_injection
+      classification: potential_risk
+
+  - id: hallucinot.python.unsafe-yaml
+    languages: [python]
+    severity: ERROR
+    message: yaml.load can construct unsafe objects unless a safe loader is explicitly used.
+    patterns:
+      - pattern: yaml.load($DATA)
+    metadata:
+      category: security
+      classification: potential_risk
