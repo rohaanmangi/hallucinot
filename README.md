@@ -27,6 +27,10 @@ Next.js 16, React 19, TypeScript, FastAPI, Python 3.11, Pydantic, SQLAlchemy asy
 
 The diagrams below summarize the current implementation. See the [High-Level Design](docs/HIGH_LEVEL_DESIGN.md), [Low-Level Design](docs/LOW_LEVEL_DESIGN.md), [database schema](docs/BACKEND_SCHEMA.md), and [architecture notes](docs/architecture.md) for detail.
 
+### High-level design (HLD)
+
+This view shows the main components and how a project moves from the browser through analysis, specialist review, persistence, and reporting.
+
 ```mermaid
 flowchart LR
   User[User] --> Browser[Next.js browser client]
@@ -65,6 +69,84 @@ flowchart LR
   Findings --> Report[ReportLab PDF response]
   Report --> Browser
   API --> Browser
+```
+
+### Low-level design (LLD)
+
+This module and state map shows the API routes, primary scan graph, analyzer, reviewer graph, role-specific tools, validation, and persistence boundaries. The detailed request-by-request sequence follows below.
+
+```mermaid
+flowchart TB
+  subgraph Frontend["Next.js frontend"]
+    Browser["Browser UI"]
+    ApiClient["src/lib/api.ts"]
+  end
+
+  subgraph Backend["FastAPI application"]
+    AuthRouter["auth.router<br/>register, login, me, logout"]
+    ProjectRouter["projects.router<br/>list, import, start scan"]
+    ScanRouter["scans.router<br/>history, scan, activity, findings"]
+    AgentRouter["agent.router<br/>POST /api/v1/agent/chat"]
+    ReportRouter["reports.router<br/>GET scan report PDF"]
+    AuthCheck["Session, CSRF, and ownership checks"]
+  end
+
+  subgraph ScanGraph["Primary scan graph: ScanWorkflowState"]
+    Initialize["supervisor_initialize"]
+    ScanNode["python_scan_and_persist"]
+    Engine["analysis.engine: analyze_project"]
+    SavedFindings["Persist deterministic findings and coverage"]
+    Route["supervisor_route_review"]
+    SpecialistRun["run_specialist_review"]
+    Finalize["persist_final_status"]
+    Initialize --> ScanNode --> Engine --> SavedFindings --> Route --> SpecialistRun --> Finalize
+  end
+
+  subgraph ReviewGraph["Reviewer graph: ChatGraphState"]
+    Supervisor["Reviewer Supervisor and routing decision"]
+    Security["Security Analysis specialist"]
+    AgentRisk["AI Agent Risk specialist"]
+    Quality["Quality Evaluation specialist"]
+    SecurityTool["get_security_findings ToolNode<br/>question: str"]
+    RiskTool["get_ai_agent_risk_findings ToolNode<br/>question: str"]
+    QualityTool["get_quality_and_reliability_findings ToolNode<br/>question: str"]
+    Context["Ranked, redacted context within byte budget"]
+    Model["ChatOpenAI provider"]
+    Validate["SpecialistAnalysis and finding reference validation"]
+    Synthesis["Supervisor synthesis or partial result"]
+    Supervisor -->|when category matches| Security
+    Supervisor -->|when category matches| AgentRisk
+    Supervisor -->|when category matches| Quality
+    Security --> SecurityTool --> Context
+    AgentRisk --> RiskTool --> Context
+    Quality --> QualityTool --> Context
+    Context --> Model --> Validate --> Synthesis
+  end
+
+  subgraph Storage["PostgreSQL persistence"]
+    AppData["Users, sessions, projects, scans, findings"]
+    Activity["Scan activity"]
+    Checkpoints["LangGraph checkpoints and writes"]
+  end
+
+  Browser --> ApiClient
+  ApiClient --> AuthRouter
+  ApiClient --> ProjectRouter
+  ApiClient --> ScanRouter
+  ApiClient --> AgentRouter
+  ApiClient --> ReportRouter
+  AuthRouter --> AuthCheck
+  ProjectRouter --> AuthCheck
+  ScanRouter --> AuthCheck
+  AgentRouter --> AuthCheck
+  ReportRouter --> AuthCheck
+  ProjectRouter --> ScanGraph
+  ScanGraph --> ReviewGraph
+  ScanGraph --> AppData
+  ScanGraph --> Activity
+  ReviewGraph --> Checkpoints
+  AgentRouter --> ReviewGraph
+  ReportRouter --> AppData
 ```
 
 The primary graph always runs deterministic analysis for a valid, non-empty imported source before AI routing. Findings remain stored even when model review is unavailable or partial. The Supervisor chooses only specialists applicable to saved categories. Specialist calls are isolated: valid completed results remain available when another specialist fails. No synthesis is presented as complete if the necessary specialist results are missing.
