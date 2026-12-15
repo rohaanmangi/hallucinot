@@ -1,31 +1,73 @@
-# Product Requirements
+# Product Requirements Document
 
-## Vision
-HalluciNot makes static security and quality findings in Python AI-agent projects understandable and actionable for developers, students, and academic reviewers.
+## Product vision
 
-## Problem
-Security tools return specialized, fragmented output. Users need to know what was checked, which saved issues matter first, where they occur, and what practical step to take.
+HalluciNot helps people inspect Python projects for security, AI-agent safety, reliability, code-quality, and testing concerns. It combines deterministic static-analysis findings with optional, evidence-linked explanations from a LangGraph Supervisor and specialized agents.
 
-## User journey
-1. Import a public GitHub repository.
-2. Start an analysis and follow its persisted status.
-3. Review actual totals, coverage, categories, and prioritized findings.
-4. Expand an issue for impact, remediation, location, and technical evidence.
-5. Download the scan PDF.
-6. Optionally ask a scan-specific reviewer question and continue on its thread.
+## Problem statement
 
-## Core features
-- Static scans of Python AI-agent and ordinary Python projects, without running submitted code.
-- Conventional security, prompt injection, agent tool safety, privacy, code quality, and evaluation/testing checks.
-- Persisted project, scan, finding, and coverage views with real filters, pagination, and PDF reports.
-- Plain-language issue explanations and optional model-backed review of stored findings.
-- Three specialist roles: Security Analysis, AI Agent Risk, and Code Quality and Evaluation, conditionally routed by a Supervisor.
+Python and AI-agent projects can contain unsafe patterns, weak trust boundaries, reliability issues, and missing evaluation practices. Existing scanner output can be fragmented and difficult for a beginner to prioritize; pattern matches can also be mistaken for confirmed vulnerabilities. Users need traceable evidence, practical fixes, and clear coverage/uncertainty without executing untrusted code or allowing an LLM to invent scanner findings.
 
-## Scope
-Public GitHub input; optional LangGraph, CrewAI, and AutoGen recognition; custom Python agents and non-agent Python projects remain supported. Stored categories remain code_quality, security, prompt_injection, agent_safety, and evaluation_testing. The UI may group the two AI categories while retaining individual records.
+## Target users
 
-## Out of scope
-Private-repository credentials, target-code execution/install/testing, runtime penetration testing, LLM-created vulnerabilities, multiple language support, security scores, and unrelated orchestration.
+- **Python developers and maintainers** reviewing a project before changes or release.
+- **AI-agent builders** checking prompt-injection, tool-use, privacy, and agent-safety patterns.
+- **Students and project teams** who need understandable scan results and an explainable architecture.
+- **Reviewers and educators** who need evidence, limitations, and a shareable report rather than an unsupported security score.
 
-## Limitations and success
-Rules can miss context or flag safe patterns. Coverage is not assurance; redaction is pattern-based; model explanations can be incomplete. Account/session and ownership code exists in the current local implementation; production deployment and browser acceptance are not verified. Success means an authenticated user can import, scan, understand, filter, inspect, report, and optionally discuss a real scan without fabricated data or activity.
+## Product goals
+
+1. Import public Python repositories and scan them without running their code.
+2. Persist deterministic findings with source, location, severity, evidence, and remediation where available.
+3. Help users prioritize and understand those findings, including when AI review is partial or unavailable.
+4. Keep projects, scans, conversations, and reports isolated by authenticated user.
+
+## Core features and user stories
+
+| Feature | User story / acceptance intent |
+|---|---|
+| Registration and login | As a user, I can create an account, sign in/out, and access only my own projects and scans. |
+| Project import | As a developer, I can import a public GitHub repository in the UI or use the ZIP import API, with invalid input rejected safely. |
+| Static analysis | As a project owner, I can start a scan and receive deterministic results without executing, importing, installing, or building submitted code. |
+| Findings and filters | As a user, I can search, filter, sort, paginate, and inspect findings using stored categories, severity, locations, and evidence. |
+| Automatic specialist review | As a user, I can see which applicable specialists were routed, completed, skipped, or failed; AI explanations cite stored finding IDs. |
+| Scan activity | As a user, I can refresh and recover persisted graph activity and distinct scan/review statuses. |
+| Reviewer Chat | As a user, I can ask about an owned completed scan and follow up on the same checkpoint thread without another scan. |
+| PDF report | As a user, I can download an authorized report based on stored findings and the actual review status. |
+
+## Key user flows
+
+### First scan
+
+Landing page → sign up or sign in → dashboard → import a public GitHub project → start scan → follow persisted scan activity → review deterministic findings and applicable AI specialist results → open a finding for evidence/remediation → download PDF.
+
+### Reviewer follow-up
+
+Open a completed scan → submit a question in Reviewer Chat → API validates account, scan, and thread ownership → Supervisor routes relevant specialists over stored findings → receive a completed or incomplete answer → continue on the same thread. This path does not rescan source.
+
+### Recovery and limitations
+
+After refresh, the UI reloads scan status and cursor-paged persisted activity. If model configuration or a specialist fails, deterministic findings remain available and the review is identified as partial/incomplete.
+
+## Information architecture and basic layout notes
+
+- **Public:** landing page, sign-in, and sign-up.
+- **Application:** dashboard/project list, scan history, account, and scan details.
+- **Scan details:** compact project/scan overview; distinct workflow and automatic-review sections; Reviewer Chat separated from findings; findings with severity/category summaries, filters, list, and responsive detail panel.
+- **Navigation:** consistent application shell on authenticated routes; primary action starts an import/audit; account control includes profile and logout.
+- **Responsive behavior:** desktop uses a navigation rail and main content column; mobile stacks sections and uses responsive navigation and a drawer for finding details.
+
+For route diagrams and wireframe sketches, see [UI/UX Brief](UI_UX_BRIEF.md). For component and data flows, see [High-Level Design](HIGH_LEVEL_DESIGN.md) and [Low-Level Design](LOW_LEVEL_DESIGN.md); both diagrams are also embedded in the root README.
+
+## Scope and limitations
+
+Supported source language is Python. Imports are public GitHub or ZIP; private-repository credentials are out of scope. Analysis is static and rule/tool bounded. It can miss context or flag safe patterns; no result proves exploitability or that a project is safe. AI review interprets retrieved deterministic findings and can fail, be context-limited, or be incomplete. Source files are removed after the deterministic scan is persisted, so rescanning requires reimport.
+
+Out of scope: target-code execution, runtime penetration testing, LLM-created findings, security scores, private-repository integration, and non-Python scanning.
+
+## Success criteria
+
+- An authenticated owner can import, scan, revisit stored results, filter findings, download the report, and use scan-scoped Reviewer Chat.
+- Every displayed finding is backed by stored analyzer output; AI references are validated against retrieved finding IDs.
+- Statuses distinguish deterministic scan completion from automatic AI review and chat response completion.
+- Failures preserve deterministic findings and successful specialist results, and are shown as incomplete rather than success.

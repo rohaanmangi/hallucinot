@@ -25,31 +25,46 @@ Next.js 16, React 19, TypeScript, FastAPI, Python 3.11, Pydantic, SQLAlchemy asy
 
 ## Architecture and workflow
 
-See [the verified architecture and workflow diagrams](docs/architecture.md). At a high level:
+The diagrams below summarize the current implementation. See the [High-Level Design](docs/HIGH_LEVEL_DESIGN.md), [Low-Level Design](docs/LOW_LEVEL_DESIGN.md), [database schema](docs/BACKEND_SCHEMA.md), and [architecture notes](docs/architecture.md) for detail.
 
 ```mermaid
 flowchart LR
-  U[User] --> FE[Next.js frontend]
-  FE -->|same-origin /api rewrite| API[FastAPI]
-  API --> IMP[ZIP or public GitHub import]
-  API --> SG[LangGraph scan workflow]
-  SG --> ANA[Deterministic Python analysis]
-  ANA --> DB[(PostgreSQL: scans and findings)]
-  SG --> SUP[Reviewer Supervisor]
-  SUP --> SEC[Security Analysis]
-  SUP --> AIR[AI Agent Risk]
-  SUP --> QEV[Quality Evaluation]
-  SEC --> TOOLS[Role-specific finding retrieval]
-  AIR --> TOOLS
-  QEV --> TOOLS
-  SEC --> LLM[Configured model provider]
-  AIR --> LLM
-  QEV --> LLM
-  SG --> CP[(PostgreSQL LangGraph checkpoints)]
-  FE --> CHAT[Reviewer Chat]
-  CHAT --> API
-  API --> CP
-  API --> PDF[ReportLab PDF]
+  User[User] --> Browser[Next.js browser client]
+  Browser -->|same-origin /api/*| Proxy[Next.js rewrite]
+  Proxy -->|BACKEND_URL + /api/*| API[FastAPI API]
+  Browser -->|session cookie and CSRF header| API
+
+  API --> Auth[Auth and ownership checks]
+  API --> Projects[Projects API<br/>ZIP and public GitHub import]
+  Projects --> Source[(Temporary imported source<br/>PROJECT_STORAGE_ROOT)]
+  API --> ScanAPI[Projects scan endpoint]
+  ScanAPI --> Primary[LangGraph primary scan workflow]
+  Primary --> Supervisor[Scan Supervisor]
+  Supervisor --> AnalyzerNode[Python scan and persistence node]
+  AnalyzerNode --> Analyze[analyze_project<br/>AST and static tools]
+  Analyze --> Findings[(PostgreSQL<br/>projects, scans, findings, users)]
+  AnalyzerNode -->|saved finding categories| Supervisor
+
+  Supervisor -->|conditional category routing| Review[Reviewer graph / Supervisor]
+  Review --> Sec[Security Analysis specialist]
+  Review --> Risk[AI Agent Risk specialist]
+  Review --> Quality[Quality Evaluation specialist]
+  Sec --> SecTool[get_security_findings<br/>ToolNode]
+  Risk --> RiskTool[get_ai_agent_risk_findings<br/>ToolNode]
+  Quality --> QualityTool[get_quality_and_reliability_findings<br/>ToolNode]
+  SecTool -->|authorized scan findings in graph state| Context[Redacted, ranked,<br/>bounded context]
+  RiskTool --> Context
+  QualityTool --> Context
+  Context --> Model[Configured OpenAI-compatible LLM]
+  Model -->|validated evidence-linked output| Review
+  Review -->|complete or partial result| Findings
+
+  Browser -->|reviewer chat and activity reads| API
+  API --> Checkpoints[(PostgreSQL<br/>LangGraph checkpoints/activity)]
+  Review <--> Checkpoints
+  Findings --> Report[ReportLab PDF response]
+  Report --> Browser
+  API --> Browser
 ```
 
 The primary graph always runs deterministic analysis for a valid, non-empty imported source before AI routing. Findings remain stored even when model review is unavailable or partial. The Supervisor chooses only specialists applicable to saved categories. Specialist calls are isolated: valid completed results remain available when another specialist fails. No synthesis is presented as complete if the necessary specialist results are missing.
@@ -73,6 +88,74 @@ Every finding originates from deterministic analysis and has a stored ID, catego
 ### Reviewer Chat
 
 Reviewer Chat validates scan ownership and uses stored findings without rescanning the repository. It uses the scan's checkpoint thread for automatic review/follow-up continuity, preserves user and scan identity in checkpoint state, and refuses thread reuse across scans or users. Model/provider errors can produce partial answers; deterministic findings remain available.
+
+### Low-Level Design
+
+This diagram connects the actual API contracts, graph state, specialist tool schema, persistence models, and request sequence. The specialist retrieval tools accept a `question` string and operate on authorized scan findings already loaded by the API; they do not independently query arbitrary database records.
+
+```mermaid
+sequenceDiagram
+  actor User
+  participant UI as Next.js client
+  participant API as FastAPI routers
+  participant Auth as require_authenticated
+  participant DB as SQLAlchemy / PostgreSQL
+  participant Scan as scans.service graph
+  participant Review as agent.graph Supervisor
+  participant Tool as role ToolNode
+  participant LLM as ChatOpenAI provider
+  participant CP as AsyncPostgresSaver
+  participant PDF as ReportLab
+
+  User->>UI: Start scan for project
+  UI->>API: POST /api/v1/projects/{project_id}/scans
+  API->>Auth: Verify session, CSRF, and owner
+  API->>DB: Create Scan(status=queued)
+  API-->>UI: ScanOut
+  API->>Scan: enqueue_scan(scan_id)
+  Scan->>DB: Load Project and Scan
+  Scan->>Scan: supervisor_initialize
+  Scan->>Scan: python_scan_and_persist
+  Scan->>Scan: analyze_project(source_root, Settings)
+  Scan->>DB: Persist deterministic Finding rows and coverage
+  Scan->>Scan: supervisor_route_review(categories)
+  Scan->>Review: Invoke with ScanWorkflowState and stored findings
+  Review->>Review: route eligible AgentName values
+  loop Selected specialist only
+    Review->>Tool: read_scan_findings(question: str)
+    Tool-->>Review: FindingContextEnvelope JSON and context counts
+    Review->>LLM: Structured SpecialistAnalysis request
+    LLM-->>Review: observations, recommendations, limitations
+    Review->>Review: UUID and retrieved-finding reference validation
+  end
+  Review->>CP: Save scan-thread state and activity
+  Scan->>DB: Persist final scan/review status
+  UI->>API: GET /api/v1/scans/{scan_id} and /activity?after=cursor
+  API->>DB: Read owner-scoped scan/findings
+  API->>CP: Read owner/scan-matched activity or review checkpoint
+  API-->>UI: ScanOut, activity events, statuses
+  User->>UI: Ask follow-up
+  UI->>API: POST /api/v1/agent/chat (AgentChatRequest)
+  API->>Auth: Verify account and scan ownership
+  API->>CP: Validate and resume same thread_id
+  API->>Review: Invoke reviewer graph; no rescan
+  API-->>UI: AgentChatResponse (completed or incomplete)
+  User->>UI: Download report
+  UI->>API: GET /api/v1/scans/{scan_id}/report.pdf
+  API->>DB: Load authorized saved findings
+  API->>PDF: Render report bytes
+  PDF-->>UI: application/pdf
+```
+
+The API and state/schema inventory is documented in [LOW_LEVEL_DESIGN.md](docs/LOW_LEVEL_DESIGN.md). Product scope and user stories are in the [Product Requirements](docs/PRODUCT_REQUIREMENTS.md); screen hierarchy and wireframe notes are in the [UI/UX Brief](docs/UI_UX_BRIEF.md).
+
+## Product and UI documentation
+
+- [Product Requirements](docs/PRODUCT_REQUIREMENTS.md): target users, user stories, core scope, and end-to-end flows.
+- [UI/UX Brief](docs/UI_UX_BRIEF.md): navigation, key screen layouts, responsive notes, and accessibility behavior.
+- [High-Level Design](docs/HIGH_LEVEL_DESIGN.md): major components and their data flows.
+- [Low-Level Design](docs/LOW_LEVEL_DESIGN.md): API routes, graph state, tools, data models, and execution sequence.
+- [Backend Schema](docs/BACKEND_SCHEMA.md): persisted entities and API behavior.
 
 ## Project layout
 
@@ -140,7 +223,11 @@ Important configuration names from `.env.example`: `DATABASE_URL`, `POSTGRES_USE
 4. Open results to see the deterministic summary, coverage, automatic review statuses, findings, and PDF action.
 5. Ask Reviewer Chat about the same scan when model configuration is available. It uses persisted findings and the existing scan thread; it does not rescan.
 
-The imported source directory is removed after a scan finishes. Stored finding evidence and metadata remain; a new scan requires reimporting the source.
+The imported source directory is removed after deterministic findings are persisted. Stored finding evidence and metadata remain; a new scan requires reimporting the source.
+
+## Current deployment note
+
+The frontend is available at the live URL above. At the latest reported production check, login/register POSTs through the Vercel proxy returned 404 while the Railway OpenAPI document listed those routes. The deployed request path is still being diagnosed; production authentication should not be considered verified yet.
 
 ## Verification commands
 

@@ -1,132 +1,211 @@
 # Low-Level Design
 
-## Backend modules
-- app.projects: GitHub URL/host validation, bounded download, safe archive extraction, project storage, and import endpoints.
-- app.scans: LangGraph scan workflow nodes, scan-scoped persistence, lifecycle finalization, checkpoint-backed review retrieval, findings filters/pages, and aggregate queries.
-- app.analysis: inventory, AST rules, bounded static tools, coverage, finding contracts, redaction, and deterministic deduplication.
-- app.reports: ReportLab output from scan-owned persisted records.
-- app.agent: model setup, graph, state, scan-specific tools, chat endpoint, and PostgreSQL checkpointer.
-- app.core: settings, database/session, request limits, and FastAPI lifespan.
+This document maps the current implementation’s API routes, Python modules, graph states, validation schemas, tools, and persistence boundaries.
 
-## Primary scan graph
-`ScanWorkflowState` carries scan/thread, user/project, repository metadata, deterministic findings and their summary, coverage, specialist route/status/output fields, final review status, and workflow activity. The LangGraph workflow starts with a Supervisor node, calls the Python scan-and-persist node, then routes based on the stored finding categories. That node is the only scan-service path that calls `analyze_project`; it reuses the existing bounded static engine, persists its findings, and retains the existing source cleanup behavior. The workflow then invokes the reviewer graph and finalizes the scan record. Deterministic scan failure ends the workflow without overwriting that failure status. Duplicate enqueue for an already-running scan ID is ignored.
-
-## Reviewer Supervisor state and conditional routing
-`ChatGraphState` carries messages, scan_id, user_id, optional preselected specialists for automatic reviews, selected_agents, agent_summaries, activity, tools_invoked, finding_refs, response, and completed/incomplete status. For automatic reviews, the scan Supervisor passes only specialists whose dedicated finding selectors match the persisted findings. For interactive Reviewer Chat, the Supervisor requests a validated RoutingDecision and intersects it with specialists that have matching stored findings. Conditional edges run selected specialists sequentially. If interactive routing fails, eligible specialists are used as fallback and status remains incomplete. An empty finding set makes no provider calls.
-
-## Specialist tools and execution
-| Specialist | Dedicated tool | Finding scope |
-|---|---|---|
-| Security Analysis | get_security_findings | security and dependency findings |
-| AI Agent Risk | get_ai_agent_risk_findings | prompt_injection, agent_safety, and privacy findings |
-| Code Quality and Evaluation | get_quality_and_reliability_findings | code_quality and evaluation_testing |
-
-Each selected specialist is a compiled LangGraph subgraph. It creates a fixed tool call for its one authorized LangChain retrieval tool, executes that tool in LangGraph `ToolNode`, captures the returned evidence, then makes one structured explanation request. This prevents a specialist from invoking tools outside its role and avoids a second model round-trip for tool choice. Retrieval ranks exact finding IDs, rule IDs, paths/lines, and title matches from the specialist's category before severity and stable source order. The model receives a compact projection, with field truncation markers, within the configurable `AGENT_FINDING_CONTEXT_MAX_BYTES` UTF-8 budget (default 8 KiB, maximum 32 KiB). The budget applies to serialized finding context and leaves headroom for instructions and the structured-output schema; it is not a guarantee against every provider's total request limit. Complete stored findings and UI references are kept separate from this model context. Responses expose included/omitted/truncated counts and mark context-limited explanations. If an explicitly requested finding cannot fit, that specialist is marked incomplete and no explanation call is made.
+## Module, endpoint, state, and model map
 
 ```mermaid
-flowchart TD
-  Start[New scan request] --> ScanSupervisor[LangGraph scan Supervisor]
-  ScanSupervisor -->|always run first| ScanNode[Python analyzer and finding persistence node]
-  ScanNode -->|AST and configured static tools; never execute project code| Findings[(Persisted deterministic findings)]
-  Findings --> Route[Supervisor selects specialists by matching categories]
-  Route -->|eligible findings only| ReviewerGraph[Reviewer Supervisor graph]
-  ReviewerGraph -->|conditional edges| Specialists[Security · AI Agent Risk · Quality]
-  Specialists -->|fixed role-specific ToolNode retrieval| Findings
-  Specialists -->|validated structured outputs| ReviewerGraph
-  ReviewerGraph -->|synthesis only when eligible results suffice| Review[Complete or partial review]
-  Review --> Finalize[Persist scan lifecycle status]
-```
-
-The scan workflow state is in-process and is not checkpointed with raw source or finding evidence. The database is authoritative for the scan and finding records; the existing PostgreSQL checkpointer stores the reviewer conversation under the scan UUID. FastAPI submits a scan only once per active scan ID. An empty scan or a scan without a matching specialist category skips model calls.
-
-Automatic scan review uses up to three specialist calls and one synthesis call; its scan Supervisor has already selected relevant agents. Reviewer Chat uses one model-based route call, up to three specialist calls, and one synthesis call. The scan UUID is the initial review thread ID, and the checkpointer stores the reviewer graph state; the scan detail API returns a validated snapshot only when its checkpoint matches that scan and owner. Reviewer Chat can continue that thread without rescanning. Scans with no findings or no applicable specialist category skip provider calls, and scans without configured model credentials keep their deterministic results and report that no AI review ran. The SDK client retry count is zero; HalluciNot permits one bounded 429 retry and honors Retry-After only up to its supported wait. Provider quota/rate limits can still cause an incomplete result.
-
-A specialist completes only if retrieval and explanation succeed. An empty retrieval may complete and is never described as proof of safety. If explanation fails, actual retrieved references are retained while the specialist remains failed. Successful specialists are preserved. Supervisor synthesis is skipped when a specialist fails, and the response communicates partial status.
-
-```mermaid
-flowchart TD
-  Request[Scan-specific question] --> Supervisor[Reviewer LangGraph Supervisor]
-  Supervisor -->|conditional selection| Security[Security Analysis Agent]
-  Supervisor -->|conditional selection| Risk[AI Agent Risk Agent]
-  Supervisor -->|conditional selection| Quality[Code Quality and Evaluation Agent]
-  Security --> SecTool[get_security_findings]
-  Risk --> RiskTool[get_ai_agent_risk_findings]
-  Quality --> QualityTool[get_quality_and_reliability_findings]
-  SecTool --> Findings[(Selected scan stored findings)]
-  RiskTool --> Findings
-  QualityTool --> Findings
-  Findings --> Security
-  Findings --> Risk
-  Findings --> Quality
-  Security -->|summary or failed status| Supervisor
-  Risk -->|summary or failed status| Supervisor
-  Quality -->|summary or failed status| Supervisor
-  Supervisor -->|synthesize only if no specialist failed| Response[Completed or partial response]
-```
-
-The specialist edges are conditional: only category-eligible specialists selected for the request execute. Tool results are actual scan-specific records; an agent failure remains visible even when its tool ran successfully.
-
-## Findings and evidence integrity
-The API loads at most 300 findings for one completed scan and each dedicated tool selects its category. Tool payloads and messages are redacted. IDs, paths, and lines in references come from stored rows only. The final Supervisor receives specialist summaries rather than all references. The analyzer is the only component that creates findings; LLM output cannot change scan records, counts, or coverage.
-
-## Detailed audit workflow
-
-```mermaid
-sequenceDiagram
-  actor User
-  participant UI as Next.js
-  participant API as FastAPI
-  participant DB as PostgreSQL
-  participant Supervisor as Supervisor
-  participant Specialists as Selected specialists and tools
-  participant Model as Provider
-  User->>UI: Ask about selected scan
-  UI->>API: POST message, scan_id, optional thread_id
-  API->>DB: Validate scan and load its findings
-  API->>Supervisor: Invoke graph with conversation context
-  Supervisor->>Model: Select relevant specialists
-  loop Selected agents only
-    Supervisor->>Specialists: Execute dedicated retrieval tool
-    Specialists->>DB: Read selected-scan findings
-    Specialists->>Model: Explain bounded redacted findings
-    Specialists-->>Supervisor: Summary and actual status
+flowchart TB
+  subgraph Browser[Next.js client]
+    UI[Routes: /, /login, /signup, /dashboard, /account]
+    ClientAPI[src/lib/api.ts<br/>fetch same-origin /api/*]
   end
-  Supervisor->>Model: Synthesize when all selected specialists succeed
-  Supervisor-->>API: Answer, activity, references, status
-  API-->>UI: Safe response; no raw checkpoint
+
+  subgraph HTTP[FastAPI app.main:create_app]
+    AuthAPI[auth.router<br/>POST /api/v1/auth/register<br/>POST /api/v1/auth/login<br/>GET /api/v1/auth/me<br/>POST /api/v1/auth/logout]
+    ProjectAPI[projects.router<br/>GET /api/v1/projects<br/>POST /api/v1/projects/import/github<br/>POST /api/v1/projects/import/zip<br/>POST /api/v1/projects/{id}/scans]
+    ScanAPI[scans.router<br/>GET /api/v1/scans<br/>GET /api/v1/scans/{id}<br/>GET /api/v1/scans/{id}/activity]
+    FindingsAPI[scans.findings<br/>GET findings, summary, finding by id]
+    ChatAPI[agent.router<br/>POST /api/v1/agent/chat]
+    DashboardAPI[modules.dashboard<br/>GET /api/v1/dashboard]
+    ReportAPI[reports.router<br/>GET /api/v1/scans/{id}/report.pdf]
+    AuthDep[require_authenticated<br/>session, CSRF, owner checks]
+  end
+
+  subgraph ScanGraph[scans.service: StateGraph ScanWorkflowState]
+    Init[supervisor_initialize]
+    ScanNode[python_scan_and_persist]
+    Route[supervisor_route_review]
+    SpecialistRun[run_specialist_review]
+    Final[persist_final_status]
+    Init --> ScanNode --> Route --> SpecialistRun --> Final
+    ScanNode -. analysis failure .-> Final
+    Route -. no eligible review .-> Final
+  end
+
+  subgraph Analyzer[analysis.engine: analyze_project]
+    Inventory[inventory and source limits]
+    AST[Python AST rules]
+    Static[Bandit, Semgrep, Ruff, pip-audit tools]
+    Normalize[normalization, deduplication, redaction, coverage]
+    Inventory --> AST --> Normalize
+    Inventory --> Static --> Normalize
+  end
+
+  subgraph ReviewGraph[agent.graph: StateGraph ChatGraphState]
+    Supervisor[Reviewer Supervisor<br/>RoutingDecision]
+    Sec[SecurityAnalysis specialist subgraph]
+    Risk[AIAgentRisk specialist subgraph]
+    Quality[QualityEvaluation specialist subgraph]
+    ToolNode[LangGraph ToolNode<br/>read_scan_findings(question: str = '')]
+    Context[FindingContextEnvelope<br/>ranked, redacted JSON under byte budget]
+    Output[SpecialistAnalysis<br/>EvidenceObservation finding_id: UUID<br/>explanation, practical_impact,<br/>recommendations, uncertainty<br/>general_recommendations, limitations]
+    Validate[Strict Pydantic and finding-ID validation]
+    Synth[SupervisorSynthesis<br/>finding_order UUIDs and recommendations]
+    Supervisor --> Sec
+    Supervisor --> Risk
+    Supervisor --> Quality
+    Sec --> ToolNode
+    Risk --> ToolNode
+    Quality --> ToolNode
+    ToolNode --> Context --> LLM[ChatOpenAI<br/>OpenAI-compatible provider]
+    LLM --> Output --> Validate --> Supervisor
+    Supervisor --> Synth
+  end
+
+  subgraph Persistence[Database and saver]
+    User[(User, UserSession, LoginAttempt)]
+    Project[(Project)]
+    Scan[(Scan)]
+    Finding[(Finding)]
+    PG[(PostgreSQL)]
+    Saver[(AsyncPostgresSaver checkpoint tables)]
+    User --> PG
+    Project --> PG
+    Scan --> PG
+    Finding --> PG
+    Saver --> PG
+  end
+
+  UI --> ClientAPI --> AuthAPI
+  ClientAPI --> ProjectAPI
+  ClientAPI --> ScanAPI
+  ClientAPI --> FindingsAPI
+  ClientAPI --> ChatAPI
+  ClientAPI --> DashboardAPI
+  ClientAPI --> ReportAPI
+  AuthAPI --> AuthDep
+  ProjectAPI --> AuthDep
+  ScanAPI --> AuthDep
+  FindingsAPI --> AuthDep
+  ChatAPI --> AuthDep
+  ProjectAPI --> Project
+  ProjectAPI --> ScanGraph
+  ScanGraph --> Analyzer
+  Analyzer --> ScanGraph
+  ScanGraph --> ReviewGraph
+  ScanGraph --> Scan
+  ScanGraph --> Finding
+  ReviewGraph --> Saver
+  ChatAPI --> ReviewGraph
+  FindingsAPI --> Finding
+  ReportAPI --> Finding
+  ReportAPI --> PDF[ReportLab BytesIO response]
 ```
 
-## Conversation follow-up and checkpoint lifecycle
+## API surface
+
+| Router | Endpoints | Purpose |
+|---|---|---|
+| `app.modules.health.router` | `GET /api/health` | Database connectivity health check. |
+| `app.auth.router` | `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/logout` | Account, opaque DB-backed session, current user, and logout. |
+| `app.modules.dashboard.router` | `GET /api/v1/dashboard` | Authenticated current-user summary. |
+| `app.projects.router` | `GET /api/v1/projects`, `POST /api/v1/projects/import/github`, `POST /api/v1/projects/import/zip`, `GET /api/v1/projects/{project_id}`, `DELETE /api/v1/projects/{project_id}`, `POST /api/v1/projects/{project_id}/scans` | Owner-scoped project/import/scan lifecycle. |
+| `app.scans.router` | `GET /api/v1/scans`, `GET /api/v1/scans/{scan_id}`, `GET /api/v1/scans/{scan_id}/activity?after={cursor}&limit={n}` | Scan history, status/review snapshot, and persisted activity pagination. |
+| `app.scans.findings` | `GET /api/v1/scans/{scan_id}/findings`, `/findings/summary`, `/findings/{finding_id}` | Owner-scoped filters, summaries, and finding details. |
+| `app.agent.router` | `POST /api/v1/agent/chat` | Reviewer question and same-thread follow-up. |
+| `app.reports.router` | `GET /api/v1/scans/{scan_id}/report.pdf` | Authorized PDF report generated from saved scan data. |
+
+Project, scan, finding, dashboard, chat, and report endpoints require a verified server-side session and enforce ownership. Registration and login are public but validate the request origin. Authenticated write requests also validate the origin and CSRF cookie/header. `GET /api/health` is public.
+
+## Request and response contracts
+
+- `AgentChatRequest`: `message` (1–4000 chars), optional `project_id`, `scan_id`, and `thread_id` UUIDs. The API resolves an owned completed scan, loads up to 300 stored findings, redacts the message, and validates an existing thread against both scan and user IDs.
+- `AgentChatResponse`: returned response, thread and scan identifiers, completed/incomplete state, actual activity/tool traces, specialist result/context summaries, and stored finding references. Provider exception bodies are not returned.
+- `ProjectOut` / `ProjectPage`: project metadata, source-availability flag, and cursor-paged project list.
+- `ScanOut`: scan status/timestamps, coverage, warnings, error summary, and automatic review snapshot if available.
+- `ScanActivityOut`: scan/review statuses, chronological `ScanActivityEventOut` entries, cursor, `has_more`, and truncation indicator.
+- Findings endpoints return persisted finding IDs, category, severity, classification, rule/title, description, evidence, location, remediation, and source tool; filtered summaries are computed from database rows.
+
+## State and data models
+
+### LangGraph state
+
+- `ScanWorkflowState` (`app.agent.state`): scan/thread/user/project IDs; repository metadata; deterministic findings, summary, coverage, and warnings; selected specialist route, specialist statuses/outputs; final review, workflow status, error, and activity. It is in-process workflow state, not a database model.
+- `ChatGraphState`: message history reducer, scan/user IDs, preselected and selected `AgentName` values, summaries and validated analyses, context counts, activity, invoked tool names, finding references, response, and completed/incomplete status.
+- `SpecialistState`: graph messages, serialized evidence context, and question.
+- `ToolTrace`: specialist activity, invoked tools and finding refs plus context/candidate/provider metadata.
+- `ScanActivityState`: event-append state for the persisted activity graph. Activity uses the existing PostgreSQL LangGraph saver with scan/user/thread checks.
+
+### SQLAlchemy entities
+
+- `User`: full name, normalized unique email, Argon2 password hash, creation time.
+- `UserSession`: user ID, hashed opaque session/CSRF tokens, expiry, creation time.
+- `LoginAttempt`: hashed rate-limit bucket and timestamp.
+- `Project`: owner, source type/reference/revision/fingerprint, language/framework metadata, nullable storage key, timestamps. Imported source files are temporary and deleted after deterministic scan persistence.
+- `Scan`: project and owner IDs, lifecycle timestamps/status, analyzer/tool versions, coverage, warnings, error summary.
+- `Finding`: scan ID, category, deterministic severity/confidence/classification, rule and source tool, title, description, evidence, remediation, file/line location, fingerprint.
+- LangGraph saver-owned checkpoint tables: graph checkpoints/writes/blobs keyed by thread; the scan UUID is the automatic-review thread. They are initialized by `AsyncPostgresSaver.setup()` at app startup and are not Alembic model tables.
+
+## Tool schema and validation
+
+Each specialist binds exactly one role-specific LangChain retrieval tool in a LangGraph `ToolNode`:
+
+| Specialist | Tool | Selection boundary |
+|---|---|---|
+| Security Analysis | `get_security_findings(question: str = "") -> str` | `security` plus dependency rules. |
+| AI Agent Risk | `get_ai_agent_risk_findings(question: str = "") -> str` | `prompt_injection`, `agent_safety`, and privacy rules. |
+| Quality Evaluation | `get_quality_and_reliability_findings(question: str = "") -> str` | `code_quality` and `evaluation_testing`. |
+
+The API supplies only findings for the authorized scan. The tool applies question-aware ranking, per-field limits, redaction, and the UTF-8 serialized-context budget. Its JSON envelope states included, omitted, and truncated counts. The model returns `SpecialistAnalysis` (`observations[]`, general recommendations, limitations); each observation contains a UUID `finding_id`, explanation, practical impact, recommendations, and uncertainty. Strict local Pydantic validation rejects duplicate IDs and observations that reference findings outside retrieved evidence. Deterministic severity/source data remain authoritative.
+
+## Primary scan execution sequence
 
 ```mermaid
 sequenceDiagram
   actor User
   participant UI as Next.js
-  participant API as FastAPI
-  participant Saver as PostgreSQL checkpointer
-  participant Graph as LangGraph
-  User->>UI: Ask first question for a scan
-  UI->>API: POST scan_id without thread_id
-  API->>Graph: Start graph using new thread UUID
-  Graph->>Saver: Save graph state with thread_id and scan_id
-  Graph-->>API: Return thread_id and answer
-  API-->>UI: Display response and save thread_id
-  User->>UI: Ask a follow-up
-  UI->>API: POST same scan_id and thread_id
-  API->>Saver: Read existing checkpoint
-  API->>API: Reject if stored scan_id differs
-  API->>Graph: Continue existing thread
-  Graph->>Saver: Persist next turn
-  Graph-->>API: Return answer and same thread_id
-  API-->>UI: Display follow-up; do not expose checkpoint rows
+  participant API as projects.router
+  participant DB as PostgreSQL via SQLAlchemy
+  participant SG as scans.service LangGraph
+  participant Engine as analysis.engine
+  participant RG as agent.graph reviewer Supervisor
+  participant TN as specialist ToolNode
+  participant Model as configured model
+  participant CP as PostgreSQL checkpointer
+
+  User->>UI: Start audit
+  UI->>API: POST /api/v1/projects/{id}/scans
+  API->>DB: Check owner/source; insert queued Scan
+  API-->>UI: 202 ScanOut
+  API->>SG: enqueue_scan(scan_id)
+  SG->>SG: supervisor_initialize
+  SG->>SG: python_scan_and_persist
+  SG->>Engine: analyze_project(source_root, settings)
+  Engine-->>SG: normalized findings, coverage, tool versions
+  SG->>DB: Commit Finding rows and scan coverage
+  SG->>SG: supervisor_route_review from stored categories
+  SG->>RG: Invoke nested review with scan state
+  RG->>RG: Select matching specialists; skip empty categories
+  loop Selected specialists, sequentially
+    RG->>TN: read_scan_findings(question)
+    TN-->>RG: bounded scan-specific context JSON
+    RG->>Model: Request structured specialist analysis
+    Model-->>RG: Candidate SpecialistAnalysis
+    RG->>RG: Validate schema and finding references
+  end
+  RG->>CP: Persist review conversation and activity
+  SG->>DB: Persist final scan and review status
+  UI->>API: Poll GET scan and GET activity with cursor
+  API-->>UI: Persisted status, events, and results
 ```
 
-At application startup the official async saver runs its idempotent setup. It is held for the app lifespan and closed on shutdown. Checkpointer tables are saver-owned and are not Alembic revisions. API thread validation checks both scan_id and user_id. Project deletion removes threads associated with its scans. Actual restart-persistence acceptance requires a disposable PostgreSQL integration test and is not claimed by this document.
+On deterministic scanner failure, specialist execution is skipped and the scan is finalized as failed/interrupted. On provider or validation failure, that specialist remains failed/incomplete, successful specialist results and deterministic findings are preserved, and the review is marked partial/incomplete. Empty category matches skip that specialist; no model call is made for it.
 
-## Reliability and evaluation
-The OpenAI-compatible client has a configured request timeout and SDK retries disabled. HalluciNot handles at most one retry for 429 with bounded wait and supported `Retry-After` parsing. Chat routing failure selects only eligible specialists but keeps the turn incomplete. Specialist or synthesis failures preserve available stored finding references and validated notes while keeping the final status incomplete. Safe logs record stage, exception class names, HTTP status, and bounded allowlisted provider metadata without exception bodies. API checkpoint/graph failures also log exception class names only.
+## Reviewer Chat follow-up
 
-The inert corpus at `backend/tests/fixtures/analyzer_benchmark` is scanned by the production analysis pipeline, never executed. Its test checks 16 expected finding locations, classifications, and severities plus eight explicit positive/negative rule pairs; the current pair result is 8 true positives, 0 false positives, 0 false negatives, and 8 true negatives. This is a small regression benchmark, not general precision/recall. Reviewer tests use mocked LLM outputs. Live provider evaluation and PostgreSQL restart persistence remain unverified unless their separately configured integration checks are run.
+`POST /api/v1/agent/chat` does not call `analyze_project`. It loads stored findings, checks scan ownership, verifies that a supplied checkpoint's `scan_id` and `user_id` match, then invokes `build_chat_graph` with the same `thread_id`. A new conversation gets a UUID thread; the automatic scan review uses the scan UUID. The asynchronous PostgreSQL saver is opened once in FastAPI lifespan, runs idempotent setup at startup, and closes at shutdown. Checkpoint persistence across an actual PostgreSQL restart is an integration concern; mocked graph tests alone do not verify it.
 
-## Error behavior
-Provider/checkpoint exception bodies are not exposed. Safe diagnostic logs retain stage, exception class chain, status code, and bounded retry metadata, without messages, prompts, or credentials. Tool, model, route, or synthesis failures remain visible in activity and result status. Database/checkpointer failures produce sanitized service errors.
+## Deployment and operational limitations
+
+Source files are not retained after a successful deterministic scan; stored findings support later review. Scan task scheduling and semaphore state are process-local (`asyncio.create_task`), so a backend restart can interrupt in-flight work. Reports are generated in memory. The current public Vercel URL is `https://hallucinot-t.vercel.app/`; an auth POST 404 through the Vercel proxy has been reported even though the public Railway OpenAPI lists the routes. The deployment request path/deployed service mapping remains unconfirmed.

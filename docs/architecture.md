@@ -2,6 +2,8 @@
 
 This document follows the current application modules. The deterministic analyzer owns persisted findings; the model layer interprets only retrieved scan findings.
 
+For component-level design and API/state/schema detail, see [High-Level Design](HIGH_LEVEL_DESIGN.md) and [Low-Level Design](LOW_LEVEL_DESIGN.md). Both diagrams are embedded in the root [README](../README.md).
+
 ## High-level system
 
 ```mermaid
@@ -21,9 +23,10 @@ flowchart LR
   SEC --> ST[Security retrieval ToolNode]
   AIR --> AT[AI-risk retrieval ToolNode]
   QEV --> QT[Quality retrieval ToolNode]
-  ST --> DB
-  AT --> DB
-  QT --> DB
+  DB -->|authorized scan findings loaded by API| EVIDENCE[Scan-scoped graph state]
+  EVIDENCE --> ST
+  EVIDENCE --> AT
+  EVIDENCE --> QT
   SEC --> LLM[Configured OpenAI-compatible model]
   AIR --> LLM
   QEV --> LLM
@@ -81,13 +84,13 @@ flowchart TD
 
 ## Routing and specialist tools
 
-The scan Supervisor first receives the real scan summary and eligible categories. Security Analysis receives `security` findings and dependency rules through `get_security_findings`. AI Agent Risk receives `prompt_injection`, `agent_safety`, and `privacy.*` findings through `get_ai_agent_risk_findings`. Quality Evaluation receives `code_quality` and `evaluation_testing` findings through `get_quality_and_reliability_findings`. These are actual LangChain tools bound to role-specific `ToolNode` specialist subgraphs. Each tool retrieves matching findings from the selected scan and serializes a prioritized, redacted subset under the configured UTF-8 context budget.
+The scan Supervisor first receives the real scan summary and eligible categories. Security Analysis receives `security` findings and dependency rules through `get_security_findings`. AI Agent Risk receives `prompt_injection`, `agent_safety`, and `privacy.*` findings through `get_ai_agent_risk_findings`. Quality Evaluation receives `code_quality` and `evaluation_testing` findings through `get_quality_and_reliability_findings`. These are actual LangChain tools bound to role-specific `ToolNode` specialist subgraphs. The authenticated API loads scan-owned findings and passes them into the graph; each bound tool filters its specialist category, then serializes a prioritized, redacted subset under the configured UTF-8 context budget.
 
 The stored finding set is never reduced to fit model context. Specialist output is validated against Pydantic schemas and retrieved finding IDs before aggregation. Deterministic severity, source location, and evidence stay authoritative. Routing/provider/validation failures are represented as incomplete or failed, not as successful analysis.
 
 ## State, persistence, and Reviewer Chat
 
-`ScanWorkflowState` carries scan, project, and user identifiers; repository metadata; deterministic findings and summary; coverage and warnings; route selection; specialist statuses/outputs; final review; and workflow status. The primary scan graph is invoked from `app.scans.service` after the authenticated scan endpoint creates the record. The existing analyzer runs as a worker thread; findings are normalized and persisted before the reviewer graph is called. Imported source is removed when the scan lifecycle finishes, while stored finding evidence remains.
+`ScanWorkflowState` carries scan, project, and user identifiers; repository metadata; deterministic findings and summary; coverage and warnings; route selection; specialist statuses/outputs; final review; and workflow status. The primary scan graph is invoked from `app.scans.service` after the authenticated scan endpoint creates the record. The existing analyzer runs as a worker thread; findings are normalized and persisted before the reviewer graph is called. Imported source is removed after deterministic findings are committed, while stored finding evidence remains.
 
 The application creates a process-wide checkpointer during FastAPI lifespan startup and closes it at shutdown. Automatic reviewer state and its scan activity use separate LangGraph threads: the reviewer thread ID is the scan UUID; activity uses `scan-activity:<scan UUID>` and stores a bounded (100 event) event snapshot. The activity endpoint checks scan ownership and verifies checkpoint scan/user identity, returns chronological events with an integer cursor, and reports current scan/review status. It does not start work. Reviewer Chat loads the selected scan's saved findings, associates a new or existing thread with that scan and authenticated user, and calls only the reviewer graph—not the scanner. Checkpoint state is validated on reuse to prevent cross-user or cross-scan thread reuse.
 
