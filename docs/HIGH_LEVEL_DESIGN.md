@@ -11,7 +11,7 @@ flowchart LR
   User[User] --> Client[Next.js client]
   Client -->|same-origin /api/*| Rewrite[Next.js rewrite]
   Rewrite -->|BACKEND_URL + original /api path| API[FastAPI]
-  Client -->|opaque session cookie; CSRF header on writes| API
+  Client -->|opaque session cookie and CSRF header on writes| API
 
   API --> Auth[Authentication and ownership dependencies]
   API --> Import[Project import API<br/>ZIP or public GitHub]

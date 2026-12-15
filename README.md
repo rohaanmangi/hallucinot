@@ -138,7 +138,7 @@ sequenceDiagram
   UI->>API: POST /api/v1/agent/chat (AgentChatRequest)
   API->>Auth: Verify account and scan ownership
   API->>CP: Validate and resume same thread_id
-  API->>Review: Invoke reviewer graph; no rescan
+  API->>Review: Invoke reviewer graph without rescanning the repository
   API-->>UI: AgentChatResponse (completed or incomplete)
   User->>UI: Download report
   UI->>API: GET /api/v1/scans/{scan_id}/report.pdf

@@ -176,7 +176,7 @@ sequenceDiagram
 
   User->>UI: Start audit
   UI->>API: POST /api/v1/projects/{id}/scans
-  API->>DB: Check owner/source; insert queued Scan
+  API->>DB: Check owner and source, then insert queued Scan
   API-->>UI: 202 ScanOut
   API->>SG: enqueue_scan(scan_id)
   SG->>SG: supervisor_initialize
@@ -186,7 +186,7 @@ sequenceDiagram
   SG->>DB: Commit Finding rows and scan coverage
   SG->>SG: supervisor_route_review from stored categories
   SG->>RG: Invoke nested review with scan state
-  RG->>RG: Select matching specialists; skip empty categories
+  RG->>RG: Select matching specialists and skip empty categories
   loop Selected specialists, sequentially
     RG->>TN: read_scan_findings(question)
     TN-->>RG: bounded scan-specific context JSON

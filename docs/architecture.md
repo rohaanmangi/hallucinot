@@ -76,7 +76,7 @@ flowchart TD
   A1 --> SV
   Q1 --> SV
   SV -->|all required outputs available| SYN[Supervisor synthesis]
-  SV -->|one or more failed/incomplete| PART[Partial result; preserve valid notes and refs]
+  SV -->|one or more failed/incomplete| PART[Partial result, preserve valid notes and refs]
   SYN --> END[Save response and status]
   PART --> END
   F --> END
