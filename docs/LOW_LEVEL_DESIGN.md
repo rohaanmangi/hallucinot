@@ -6,70 +6,70 @@ This document maps the current implementation’s API routes, Python modules, gr
 
 ```mermaid
 flowchart TB
-  subgraph Browser[Next.js client]
-    UI[Routes: /, /login, /signup, /dashboard, /account]
-    ClientAPI[src/lib/api.ts<br/>fetch same-origin /api/*]
+  subgraph Browser["Next.js client"]
+    UI["Routes: /, /login, /signup, /dashboard, /account"]
+    ClientAPI["src/lib/api.ts<br/>fetch same-origin /api/*"]
   end
 
-  subgraph HTTP[FastAPI app.main:create_app]
-    AuthAPI[auth.router<br/>POST /api/v1/auth/register<br/>POST /api/v1/auth/login<br/>GET /api/v1/auth/me<br/>POST /api/v1/auth/logout]
-    ProjectAPI[projects.router<br/>GET /api/v1/projects<br/>POST /api/v1/projects/import/github<br/>POST /api/v1/projects/import/zip<br/>POST /api/v1/projects/{id}/scans]
-    ScanAPI[scans.router<br/>GET /api/v1/scans<br/>GET /api/v1/scans/{id}<br/>GET /api/v1/scans/{id}/activity]
-    FindingsAPI[scans.findings<br/>GET findings, summary, finding by id]
-    ChatAPI[agent.router<br/>POST /api/v1/agent/chat]
-    DashboardAPI[modules.dashboard<br/>GET /api/v1/dashboard]
-    ReportAPI[reports.router<br/>GET /api/v1/scans/{id}/report.pdf]
-    AuthDep[require_authenticated<br/>session, CSRF, owner checks]
+  subgraph HTTP["FastAPI app.main:create_app"]
+    AuthAPI["auth.router<br/>POST /api/v1/auth/register<br/>POST /api/v1/auth/login<br/>GET /api/v1/auth/me<br/>POST /api/v1/auth/logout"]
+    ProjectAPI["projects.router<br/>project listing, imports, and scan creation"]
+    ScanAPI["scans.router<br/>scan history, details, and activity"]
+    FindingsAPI["scans.findings<br/>findings, summaries, and finding details"]
+    ChatAPI["agent.router<br/>POST /api/v1/agent/chat"]
+    DashboardAPI["modules.dashboard<br/>GET /api/v1/dashboard"]
+    ReportAPI["reports.router<br/>authorized PDF report"]
+    AuthDep["require_authenticated<br/>session, CSRF, owner checks"]
   end
 
-  subgraph ScanGraph[scans.service: StateGraph ScanWorkflowState]
-    Init[supervisor_initialize]
-    ScanNode[python_scan_and_persist]
-    Route[supervisor_route_review]
-    SpecialistRun[run_specialist_review]
-    Final[persist_final_status]
+  subgraph ScanGraph["scans.service: StateGraph ScanWorkflowState"]
+    Init["supervisor_initialize"]
+    ScanNode["python_scan_and_persist"]
+    Route["supervisor_route_review"]
+    SpecialistRun["run_specialist_review"]
+    Final["persist_final_status"]
     Init --> ScanNode --> Route --> SpecialistRun --> Final
     ScanNode -. analysis failure .-> Final
     Route -. no eligible review .-> Final
   end
 
-  subgraph Analyzer[analysis.engine: analyze_project]
-    Inventory[inventory and source limits]
-    AST[Python AST rules]
-    Static[Bandit, Semgrep, Ruff, pip-audit tools]
-    Normalize[normalization, deduplication, redaction, coverage]
+  subgraph Analyzer["analysis.engine: analyze_project"]
+    Inventory["inventory and source limits"]
+    AST["Python AST rules"]
+    Static["Bandit, Semgrep, Ruff, pip-audit tools"]
+    Normalize["normalization, deduplication, redaction, coverage"]
     Inventory --> AST --> Normalize
     Inventory --> Static --> Normalize
   end
 
-  subgraph ReviewGraph[agent.graph: StateGraph ChatGraphState]
-    Supervisor[Reviewer Supervisor<br/>RoutingDecision]
-    Sec[SecurityAnalysis specialist subgraph]
-    Risk[AIAgentRisk specialist subgraph]
-    Quality[QualityEvaluation specialist subgraph]
-    ToolNode[LangGraph ToolNode<br/>read_scan_findings(question: str = '')]
-    Context[FindingContextEnvelope<br/>ranked, redacted JSON under byte budget]
-    Output[SpecialistAnalysis<br/>EvidenceObservation finding_id: UUID<br/>explanation, practical_impact,<br/>recommendations, uncertainty<br/>general_recommendations, limitations]
-    Validate[Strict Pydantic and finding-ID validation]
-    Synth[SupervisorSynthesis<br/>finding_order UUIDs and recommendations]
+  subgraph ReviewGraph["agent.graph: StateGraph ChatGraphState"]
+    Supervisor["Reviewer Supervisor<br/>RoutingDecision"]
+    Sec["SecurityAnalysis specialist subgraph"]
+    Risk["AIAgentRisk specialist subgraph"]
+    Quality["QualityEvaluation specialist subgraph"]
+    ToolNode["LangGraph ToolNode<br/>read_scan_findings(question: str = '')"]
+    Context["FindingContextEnvelope<br/>ranked, redacted JSON under byte budget"]
+    Output["SpecialistAnalysis<br/>EvidenceObservation finding_id: UUID<br/>explanation, practical_impact,<br/>recommendations, uncertainty<br/>general_recommendations, limitations"]
+    Validate["Strict Pydantic and finding-ID validation"]
+    Synth["SupervisorSynthesis<br/>finding_order UUIDs and recommendations"]
     Supervisor --> Sec
     Supervisor --> Risk
     Supervisor --> Quality
     Sec --> ToolNode
     Risk --> ToolNode
     Quality --> ToolNode
-    ToolNode --> Context --> LLM[ChatOpenAI<br/>OpenAI-compatible provider]
+    ToolNode --> Context --> LLM["ChatOpenAI<br/>OpenAI-compatible provider"]
     LLM --> Output --> Validate --> Supervisor
     Supervisor --> Synth
   end
 
-  subgraph Persistence[Database and saver]
-    User[(User, UserSession, LoginAttempt)]
-    Project[(Project)]
-    Scan[(Scan)]
-    Finding[(Finding)]
-    PG[(PostgreSQL)]
-    Saver[(AsyncPostgresSaver checkpoint tables)]
+  subgraph Persistence["Database and saver"]
+    User["User, UserSession, LoginAttempt"]
+    Project["Project"]
+    Scan["Scan"]
+    Finding["Finding"]
+    PG["PostgreSQL"]
+    Saver["AsyncPostgresSaver checkpoint tables"]
     User --> PG
     Project --> PG
     Scan --> PG
@@ -100,7 +100,7 @@ flowchart TB
   ChatAPI --> ReviewGraph
   FindingsAPI --> Finding
   ReportAPI --> Finding
-  ReportAPI --> PDF[ReportLab BytesIO response]
+  ReportAPI --> PDF["ReportLab BytesIO response"]
 ```
 
 ## API surface
